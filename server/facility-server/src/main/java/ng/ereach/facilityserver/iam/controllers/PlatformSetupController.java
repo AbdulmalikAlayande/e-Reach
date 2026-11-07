@@ -36,7 +36,7 @@ class PlatformSetupController {
 				.body(platformSetupService.createPlatformOperator(request));
 	}
 
-	@PostMapping("/mfa")
+	@PostMapping("/mfa/setup")
 	ResponseEntity<MfaResponse> startMfaSetup(@Valid @RequestBody MfaSetupRequest request) {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 				.body(platformSetupService.startMfaSetup(request.method()));
