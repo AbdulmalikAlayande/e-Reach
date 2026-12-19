@@ -2,9 +2,6 @@ package ng.ereach.facilityserver.iam.controllers;
 
 import jakarta.validation.Valid;
 import ng.ereach.facilityserver.iam.dtos.CreatePlatformOperatorRequest;
-import ng.ereach.facilityserver.iam.dtos.MfaConfirmRequest;
-import ng.ereach.facilityserver.iam.dtos.MfaResponse;
-import ng.ereach.facilityserver.iam.dtos.MfaSetupRequest;
 import ng.ereach.facilityserver.iam.dtos.UserAccountResponse;
 import ng.ereach.facilityserver.iam.services.PlatformSetupService;
 import org.springframework.http.CacheControl;
@@ -26,25 +23,15 @@ class PlatformSetupController {
 
 	private final PlatformSetupService platformSetupService;
 
-	PlatformSetupController(PlatformSetupService platformSetupService) {
+    PlatformSetupController(PlatformSetupService platformSetupService) {
 		this.platformSetupService = platformSetupService;
-	}
+    }
+
+
 
 	@PostMapping
 	ResponseEntity<UserAccountResponse> createPlatformOperator(@Valid @RequestBody CreatePlatformOperatorRequest request) {
 		return ResponseEntity.status(HttpStatus.CREATED).cacheControl(CacheControl.noStore())
 				.body(platformSetupService.createPlatformOperator(request));
-	}
-
-	@PostMapping("/mfa/setup")
-	ResponseEntity<MfaResponse> startMfaSetup(@Valid @RequestBody MfaSetupRequest request) {
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-				.body(platformSetupService.startMfaSetup(request.method()));
-	}
-
-	@PostMapping("/mfa/confirm")
-	ResponseEntity<MfaResponse> confirmMfa(@Valid @RequestBody MfaConfirmRequest request) {
-		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
-				.body(platformSetupService.confirmMfa(request.method(), request.code()));
 	}
 }
