@@ -6,6 +6,7 @@ import com.google.zxing.RGBLuminanceSource;
 import com.google.zxing.common.HybridBinarizer;
 import com.google.zxing.qrcode.QRCodeReader;
 import com.jayway.jsonpath.JsonPath;
+import jakarta.servlet.http.Cookie;
 import ng.ereach.facilityserver.PostgresIntegrationTest;
 import ng.ereach.facilityserver.iam.security.MfaSecretCipher;
 import ng.ereach.facilityserver.iam.services.AuthenticatorSecretGenerator;
@@ -14,6 +15,7 @@ import ng.ereach.shared.id.Ids;
 import ng.ereach.shared.id.SystemActors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +26,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Import;
 import org.springframework.context.annotation.Primary;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -36,15 +39,18 @@ import tools.jackson.databind.json.JsonMapper;
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
-import java.time.Clock;
+import java.sql.Timestamp;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -63,7 +69,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  * against the real application and PostgreSQL: the start screen's "set up a new facility server" path (D-031). Written before the endpoints exist, so every case fails
  * until they do.
  *
- * <p>Every request carries a new Idempotency-Key and a CSRF token; there is no setup code (D-031). Time is fixed at 01/11/2026 09:00 UTC through the Clock bean, so authenticator codes are exact.
+ * <p>Every request carries a new Idempotency-Key and a CSRF token; there is no setup code (D-031). Time starts at
+ * 01/11/2026 09:00 UTC and stands still unless a case moves it, so authenticator codes and the backoff are exact.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -83,15 +90,19 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 	static final String PIN = "4821";
 
 	private static final String SETUP = "/api/v1/setup/platform-operator";
-	private static final String MFA = SETUP + "/mfa";
-	private static final String CONFIRM = MFA + "/confirm";
+	private static final String SIGN_IN = "/api/v1/auth/sign-in";
+	private static final String MFA = "/api/v1/auth/mfa/setup";
+	private static final String CONFIRM = "/api/v1/auth/mfa/confirm";
+
+	/** The operator's server session, from signing in with the password; renewed whenever the server renews it. */
+	private Cookie session;
 
 	@TestConfiguration
-	static class FixedClock {
+	static class TestClock {
 		@Bean
 		@Primary
-		Clock fixedTestClock() {
-			return Clock.fixed(NOW, ZoneOffset.UTC);
+		MovableClock movableTestClock() {
+			return new MovableClock(NOW);
 		}
 	}
 
@@ -105,16 +116,21 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 	JdbcTemplate jdbcTemplate;
 
 	@Autowired
+	MovableClock clock;
+
+	@Autowired
 	MfaSecretCipher secretCipher;
 
 	@BeforeEach
 	void startFromANewServer() {
+		clock.moveTo(NOW);
 		// As the table owner: empty everything that refers to a person or a facility, then remove every
 		// person account, so only the four system actors remain (D-017, D-030).
 		JdbcTemplate owner = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "ereach_owner", "ereach_owner"));
-		owner.execute("TRUNCATE mfa_challenge, mfa_method, practitioner_profile, role_assignment, facility_membership, "
-				+ "user_security_key, facility_setting, clinic, facility, lga, state");
+		owner.execute("TRUNCATE sign_in_throttle, mfa_challenge, mfa_method, practitioner_profile, role_assignment, "
+				+ "facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
 		owner.update("DELETE FROM user_account WHERE kind = 'person'");
+		session = null;
 	}
 
 	// ------------------------------------------------------------------ requests
@@ -142,12 +158,61 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 		return postAsInstaller(SETUP, json);
 	}
 
+	/** MFA setup happens after the operator signs in with the password (D-036). */
 	private ResultActions startSetup(String method) throws Exception {
-		return postAsInstaller(MFA, "{\"method\": \"" + method + "\"}");
+		return postInSession(MFA, "{\"method\": \"" + method + "\"}");
 	}
 
 	private ResultActions confirm(String code) throws Exception {
-		return postAsInstaller(CONFIRM, "{\"method\": \"totp\", \"code\": \"" + code + "\"}");
+		return postInSession(CONFIRM, "{\"method\": \"totp\", \"code\": \"" + code + "\"}");
+	}
+
+	/** Signs the operator in with the password the first time it is needed, then sends the request in that session. */
+	private ResultActions postInSession(String path, String json) throws Exception {
+		if (session == null) {
+			session = postAsInstaller(SIGN_IN, "{\"username\": \"" + USERNAME + "\", \"password\": \"" + PASSWORD + "\"}")
+					.andExpect(status().isOk())
+					.andReturn().getResponse().getCookie("SESSION");
+		}
+		ResultActions result = mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(json)
+				.header("Idempotency-Key", Ids.newId().toString()).with(csrf()).cookie(session));
+		Cookie renewed = result.andReturn().getResponse().getCookie("SESSION");
+		if (renewed != null && !renewed.getValue().isEmpty()) {
+			session = renewed;
+		}
+		return result;
+	}
+
+	/** Runs the same request ten times at once and answers each HTTP status. */
+	private static List<Integer> tenAtOnce(Callable<Integer> request) throws Exception {
+		CountDownLatch start = new CountDownLatch(1);
+		try (ExecutorService pool = Executors.newFixedThreadPool(10)) {
+			List<Future<Integer>> answers = new ArrayList<>();
+			for (int i = 0; i < 10; i++) {
+				answers.add(pool.submit(() -> {
+					start.await();
+					return request.call();
+				}));
+			}
+			start.countDown();
+			List<Integer> statuses = new ArrayList<>();
+			for (Future<Integer> answer : answers) {
+				statuses.add(answer.get());
+			}
+			return statuses;
+		}
+	}
+
+	/** Lets a delay of the backoff run out, measured by the server's fixed clock. */
+	private void expireDelay() {
+		jdbcTemplate.update("UPDATE sign_in_throttle SET blocked_until = ? WHERE username = ?",
+				Timestamp.from(NOW.minusSeconds(1)), USERNAME);
+	}
+
+	/** Gives the account an MFA deadline 30 days away, as a role that is not elevated would have (D-028). */
+	private void moveMfaDeadlineToLater() {
+		jdbcTemplate.execute("SELECT set_config('app.user_id', '" + SystemActors.INSTALLER.uuid() + "', true); "
+				+ "UPDATE user_account SET mfa_required_by = '" + NOW.plus(Duration.ofDays(30)) + "' WHERE kind = 'person'");
 	}
 
 	/** The authenticator code an app holding this manual key shows at the given time step. */
@@ -238,6 +303,7 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 
 		// Then the stored value is an Argon2id hash of the password, not the password.
 		String hash = jdbcTemplate.queryForObject("SELECT password_hash FROM user_account WHERE kind = 'person'", String.class);
+		assertNotNull(hash);
 		assertTrue(hash.startsWith("$argon2id$"), hash);
 		assertNotEquals(PASSWORD, hash);
 		assertTrue(Argon2PasswordEncoder.defaultsForSpringSecurity_v5_8().matches(PASSWORD, hash));
@@ -502,14 +568,16 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 				FROM mfa_method WHERE deleted_at IS NULL
 				""");
 
-		// Then there is one pending authenticator, whose stored secret decrypts to the key the user was shown.
+		// Then there is one pending authenticator, whose stored secret decrypts to the key the user was shown,
+		// written by the operator's own signed-in session.
 		assertEquals(1, rows.size());
 		Map<String, Object> row = rows.getFirst();
 		assertEquals("totp", row.get("type"));
 		assertArrayEquals(AuthenticatorSecretGenerator.decodeBase32(key), secretCipher.decrypt((byte[]) row.get("secret_encrypted")));
 		assertNull(row.get("confirmed_at"));
 		assertNull(row.get("last_used_step"));
-		assertEquals(SystemActors.INSTALLER.uuid(), row.get("created_by"));
+		assertEquals(jdbcTemplate.queryForObject("SELECT id FROM user_account WHERE kind = 'person'", UUID.class),
+				row.get("created_by"));
 	}
 
 	/**
@@ -536,10 +604,10 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 
 	/**
 	 * <p>Level: API</p>
-	 * <p>Traces to: F2, D-024, D-029</p>
+	 * <p>Traces to: F2, D-024, D-036</p>
 	 */
 	@Test
-	@DisplayName("TC-007-50 | A confirmed authenticator cannot be set up again through the step")
+	@DisplayName("TC-007-50 | A confirmed authenticator cannot be set up again")
 	void confirmedAuthenticatorCannotBeSetUpAgain() throws Exception {
 		// Given the operator's confirmed authenticator.
 		createOperator(operator(FULL_NAME, USERNAME, EMAIL, PASSWORD, PIN)).andExpect(status().isCreated());
@@ -549,8 +617,9 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 
 		// When setup starts again.
 		startSetup("totp")
-				// Then the step is closed, and the stored secret is unchanged.
-				.andExpect(status().isNotFound());
+				// Then it is already set up, and the stored secret is unchanged.
+				.andExpect(status().isConflict())
+				.andExpect(jsonPath("$.code").value("MFA_ALREADY_CONFIGURED"));
 		assertArrayEquals(storedBefore, jdbcTemplate.queryForObject("SELECT secret_encrypted FROM mfa_method", byte[].class));
 	}
 
@@ -716,22 +785,26 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 
 	/**
 	 * <p>Level: API</p>
-	 * <p>Traces to: F1 acceptance criterion 1, D-029, D-031</p>
+	 * <p>Traces to: F1 acceptance criterion 1, D-029, D-031, D-036</p>
 	 */
 	@Test
-	@DisplayName("TC-007-59 | Every setup endpoint answers 404 once the first operator is confirmed")
+	@DisplayName("TC-007-59 | Once the first operator is confirmed, setup is closed and MFA setup needs a session")
 	void everySetupEndpointClosesAfterTheFirstOperator() throws Exception {
 		// Given a confirmed operator.
 		createOperator(operator(FULL_NAME, USERNAME, EMAIL, PASSWORD, PIN)).andExpect(status().isCreated());
 		String key = read(startSetup("totp").andExpect(status().isOk()), "$.manualEntryKey");
 		confirm(codeFor(key, NOW_STEP)).andExpect(status().isOk());
 
-		// When each setup endpoint is called.
-		// Then each is not found.
+		// When setup is called, and MFA setup and confirmation are called without a session.
+		// Then setup is not found, and the MFA endpoints need a sign-in.
 		createOperator(operator("Chidi Okafor", "chidi.okafor", "chidi.okafor@primexhospital.ng", PASSWORD, PIN))
 				.andExpect(status().isNotFound());
-		startSetup("totp").andExpect(status().isNotFound());
-		confirm(codeFor(key, NOW_STEP + 1)).andExpect(status().isNotFound());
+		postAsInstaller(MFA, "{\"method\": \"totp\"}")
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
+		postAsInstaller(CONFIRM, "{\"method\": \"totp\", \"code\": \"" + codeFor(key, NOW_STEP + 1) + "\"}")
+				.andExpect(status().isUnauthorized())
+				.andExpect(jsonPath("$.code").value("AUTHENTICATION_REQUIRED"));
 	}
 
 	/**
@@ -776,6 +849,310 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 				.andExpect(jsonPath("$.detail").isNotEmpty())
 				.andExpect(jsonPath("$.instance", startsWith("urn:uuid:")))
 				.andExpect(jsonPath("$.code").value("USERNAME_TAKEN"));
+	}
+
+	@Nested
+	@Import(TestClock.class) // a nested class does not pick up the outer test configuration by itself
+	class SignIn {
+
+		@BeforeEach
+		void createPersonAccount() throws Exception {
+			createOperator(operator(FULL_NAME, USERNAME, EMAIL, PASSWORD, PIN))
+					.andExpect(status().isCreated());
+		}
+
+		@Test
+		@DisplayName("TC-007-68 | Sign-in accepts the username without changing its case")
+		void signInAcceptsUsernameIgnoringCase() throws Exception {
+			// Given an active person account with a password.
+
+			// When the username is submitted with different casing.
+			mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"AMINA.BELLO","password":"Ikeja-General-26"}
+									""")
+							.with(csrf()))
+					// Then a server session is created; the operator needs MFA at once, so MFA setup comes next.
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.next").value("MFA_SETUP"))
+					.andExpect(cookie().exists("SESSION"));
+		}
+
+		@Test
+		@DisplayName("TC-007-69 | Wrong credentials use one generic problem")
+		void wrongCredentialsUseOneGenericProblem() throws Exception {
+			// Given an active person account.
+			var wrongPassword = mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"amina.bello","password":"wrong-password"}
+									""")
+							.with(csrf()))
+					// When the password is wrong.
+					.andExpect(status().isUnauthorized())
+					// Then the shared generic problem is returned.
+					.andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+					.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+					.andReturn().getResponse().getContentAsString();
+
+			var unknownUser = mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"nobody","password":"wrong-password"}
+									""")
+							.with(csrf()))
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"))
+					.andReturn().getResponse().getContentAsString();
+
+			assertEquals(wrongPassword.replaceAll("\"instance\":\"urn:uuid:[^\"]+\"", "\"instance\":\"same\""),
+					unknownUser.replaceAll("\"instance\":\"urn:uuid:[^\"]+\"", "\"instance\":\"same\""));
+		}
+
+		@Test
+		@DisplayName("TC-007-70 | The first wrong password starts the exponential backoff")
+		void firstWrongPasswordStartsBackoff() throws Exception {
+			// Given an active person account and no throttle row.
+
+			// When the first wrong password is submitted.
+			mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"AMINA.BELLO","password":"wrong-password"}
+									""")
+							.with(csrf()))
+					.andExpect(status().isUnauthorized());
+
+			// Then the first delay is 15 seconds.
+			var state = jdbcTemplate.queryForMap(
+					"SELECT failed_count, first_failed_at, blocked_until FROM sign_in_throttle WHERE username = ?",
+					USERNAME);
+			assertEquals(1, state.get("failed_count"));
+			Instant firstFailedAt = ((java.sql.Timestamp) state.get("first_failed_at")).toInstant();
+			Instant blockedUntil = ((java.sql.Timestamp) state.get("blocked_until")).toInstant();
+			assertEquals(15, blockedUntil.getEpochSecond() - firstFailedAt.getEpochSecond());
+		}
+
+		@Test
+		@DisplayName("TC-007-71 | A successful sign-in resets the throttle")
+		void successfulSignInResetsThrottle() throws Exception {
+			// Given an account whose MFA deadline is 30 days away, and a failed attempt whose delay has expired.
+			moveMfaDeadlineToLater();
+			mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"amina.bello","password":"wrong-password"}
+									""")
+							.with(csrf()))
+					.andExpect(status().isUnauthorized());
+			expireDelay();
+
+			// When valid credentials are submitted.
+			mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"amina.bello","password":"Ikeja-General-26"}
+									""")
+							.with(csrf()))
+					// Then the sign-in finishes and the throttle row is removed.
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.next").value("SIGNED_IN"));
+
+			assertEquals(0, jdbcTemplate.queryForObject(
+					"SELECT COUNT(*) FROM sign_in_throttle WHERE username = ?", Integer.class, USERNAME));
+		}
+
+		@Test
+		@DisplayName("TC-007-72 | The account is never locked by password failures")
+		void passwordFailuresNeverSuspendAccount() throws Exception {
+			// Given an active person account.
+
+			// When wrong passwords are submitted repeatedly.
+			for (int i = 0; i < 6; i++) {
+				mockMvc.perform(post(SIGN_IN)
+								.contentType(MediaType.APPLICATION_JSON)
+								.content("""
+										{"username":"amina.bello","password":"wrong-password"}
+										""")
+								.with(csrf()))
+						.andExpect(status().isUnauthorized());
+			}
+
+			// Then the account remains active; only throttle state changes.
+			assertEquals("active", jdbcTemplate.queryForObject(
+					"SELECT status FROM user_account WHERE lower(username) = lower(?)", String.class, USERNAME));
+		}
+
+		private static final String WRONG = "{\"username\": \"amina.bello\", \"password\": \"wrong-password\"}";
+		private static final String RIGHT = "{\"username\": \"amina.bello\", \"password\": \"Ikeja-General-26\"}";
+
+		private void wrongPassword() throws Exception {
+			postAsInstaller(SIGN_IN, WRONG)
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+		}
+
+		/** Sends this many wrong passwords, waiting each delay out, and stops at the moment of the last one. */
+		private void failTimes(int failures) throws Exception {
+			for (int failure = 1; failure <= failures; failure++) {
+				if (failure > 1) {
+					clock.moveTo(blockedUntil());
+				}
+				wrongPassword();
+			}
+		}
+
+		private Map<String, Object> throttle() {
+			return jdbcTemplate.queryForMap("SELECT failed_count, last_failed_at, blocked_until "
+					+ "FROM sign_in_throttle WHERE username = ?", USERNAME);
+		}
+
+		private Instant blockedUntil() {
+			return ((Timestamp) throttle().get("blocked_until")).toInstant();
+		}
+
+		private void assertThrottle(int expectedFailures, long expectedDelaySeconds) {
+			assertEquals(expectedFailures, throttle().get("failed_count"));
+			assertEquals(clock.instant().plusSeconds(expectedDelaySeconds), blockedUntil());
+		}
+
+		@Test
+		@DisplayName("TC-007-73 | Password backoff doubles when each delay is really waited out")
+		void passwordBackoffDoublesThroughFiveFailures() throws Exception {
+			// Given an active person account.
+			long[] expectedDelays = {15, 30, 60, 120, 240};
+
+			for (int failure = 1; failure <= expectedDelays.length; failure++) {
+				// When a wrong password is sent at the moment the delay before it ends.
+				wrongPassword();
+
+				// Then the delay doubles with each failure.
+				assertThrottle(failure, expectedDelays[failure - 1]);
+				clock.moveTo(blockedUntil());
+			}
+		}
+
+		@Test
+		@DisplayName("TC-007-74 | A sixth failure waits another 240 seconds")
+		void sixthFailureWaitsAnother240Seconds() throws Exception {
+			// Given five failures, and the clock at the end of the fifth delay.
+			failTimes(5);
+			clock.moveTo(blockedUntil());
+
+			// When a sixth wrong password is sent.
+			wrongPassword();
+
+			// Then it waits 240 seconds again, and the account stays active.
+			assertThrottle(6, 240);
+			assertEquals("active", jdbcTemplate.queryForObject(
+					"SELECT status FROM user_account WHERE lower(username) = lower(?)", String.class, USERNAME));
+		}
+
+		@Test
+		@DisplayName("TC-007-92 | After five failures the right password works once the delay has run out")
+		void rightPasswordWorksAfterTheFifthDelay() throws Exception {
+			// Given an account whose MFA deadline is 30 days away, and five failures.
+			moveMfaDeadlineToLater();
+			failTimes(5);
+			Instant endOfDelay = blockedUntil();
+
+			// When the right password is sent one second before the delay ends, then it is refused.
+			clock.moveTo(endOfDelay.minusSeconds(1));
+			postAsInstaller(SIGN_IN, RIGHT)
+					.andExpect(status().isUnauthorized())
+					.andExpect(jsonPath("$.code").value("INVALID_CREDENTIALS"));
+
+			// And when it is sent as the delay ends, then sign-in finishes and the throttle row is gone.
+			clock.moveTo(endOfDelay);
+			postAsInstaller(SIGN_IN, RIGHT)
+					.andExpect(status().isOk())
+					.andExpect(jsonPath("$.next").value("SIGNED_IN"));
+			assertEquals(0, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM sign_in_throttle", Integer.class));
+		}
+
+		@Test
+		@DisplayName("TC-007-93 | The count starts over after 15 minutes without a failure")
+		void countStartsOverAfterFifteenQuietMinutes() throws Exception {
+			// Given three password failures, and the clock 15 minutes after the last.
+			failTimes(3);
+			clock.moveForward(Duration.ofMinutes(15));
+
+			// When a wrong password is sent.
+			wrongPassword();
+
+			// Then it counts as the first failure.
+			assertThrottle(1, 15);
+		}
+
+		@Test
+		@DisplayName("TC-007-94 | The count is kept until the 15 minutes are complete")
+		void countIsKeptUntilFifteenMinutesAreComplete() throws Exception {
+			// Given three password failures, and the clock one second short of 15 minutes after the last.
+			failTimes(3);
+			clock.moveForward(Duration.ofMinutes(15).minusSeconds(1));
+
+			// When a wrong password is sent.
+			wrongPassword();
+
+			// Then it counts as the fourth failure.
+			assertThrottle(4, 120);
+		}
+
+		@Test
+		@DisplayName("TC-007-95 | An attempt during a delay is not a failure")
+		void attemptDuringADelayIsNotAFailure() throws Exception {
+			// Given one password failure, and the clock 5 seconds later.
+			failTimes(1);
+			Map<String, Object> before = throttle();
+			clock.moveForward(Duration.ofSeconds(5));
+
+			// When a wrong password is sent.
+			wrongPassword();
+
+			// Then the count, the last failure and the delay are unchanged.
+			assertEquals(before, throttle());
+		}
+
+		@Test
+		@DisplayName("TC-007-102 | Wrong first passwords sent together count as one attempt")
+		void wrongFirstPasswordsTogetherCountOnce() throws Exception {
+			// Given an active person account and no throttle row.
+
+			// When ten wrong passwords are sent at the same moment.
+			List<Integer> statuses = tenAtOnce(() -> postAsInstaller(SIGN_IN, WRONG).andReturn().getResponse().getStatus());
+
+			// Then all ten get the same 401, and one failure is counted.
+			assertEquals(Collections.nCopies(10, 401), statuses);
+			assertThrottle(1, 15);
+		}
+
+		@Test
+		@DisplayName("TC-007-75 | Throttle state is isolated by client IP")
+		void throttleStateIsIsolatedByClientIp() throws Exception {
+			// Given a wrong password from the default client IP.
+			mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"amina.bello","password":"wrong-password"}
+									""")
+							.with(csrf()))
+					.andExpect(status().isUnauthorized());
+
+			// When the same username is tried from another client IP.
+			mockMvc.perform(post(SIGN_IN)
+							.contentType(MediaType.APPLICATION_JSON)
+							.content("""
+									{"username":"AMINA.BELLO","password":"Ikeja-General-26"}
+									""")
+							.with(csrf())
+							.with(request -> {
+								request.setRemoteAddr("192.0.2.10");
+								return request;
+							}))
+					// Then that IP is not blocked by the first IP's failure.
+					.andExpect(status().isOk());
+		}
 	}
 
 }
