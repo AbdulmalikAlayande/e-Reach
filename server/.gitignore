@@ -9,6 +9,10 @@ build/
 # Maven wrapper jar (downloaded on demand; only the scripts are committed)
 .mvn/wrapper/maven-wrapper.jar
 
+# Secrets and Environments
+**/src/main/resources/secret.yml
+
+
 # Spring Initializr leftover
 HELP.md
 
