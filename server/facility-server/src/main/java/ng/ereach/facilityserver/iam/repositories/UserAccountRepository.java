@@ -5,6 +5,7 @@ import ng.ereach.shared.id.UserId;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.List;
+import java.util.Optional;
 
 /** Soft-deleted accounts are never returned: UserAccount carries @SoftDelete. */
 public interface UserAccountRepository extends JpaRepository<UserAccount, UserId> {
@@ -14,4 +15,6 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UserId
 
     /** Every live platform operator, confirmed or not. */
     List<UserAccount> findByPlatformOperatorTrue();
+
+    Optional<UserAccount> findByUsernameIgnoreCase(String username);
 }
