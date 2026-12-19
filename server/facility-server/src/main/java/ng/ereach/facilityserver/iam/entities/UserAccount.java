@@ -121,6 +121,10 @@ public class UserAccount extends BaseEntity {
         return status;
     }
 
+    public String getPasswordHash() {
+        return passwordHash;
+    }
+
     public boolean isPlatformOperator() {
         return platformOperator;
     }
