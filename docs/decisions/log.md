@@ -8,7 +8,7 @@ How to use this log:
 - When the log and the code disagree on something already built, stop and ask; do not pick one.
 - Add an entry whenever a decision is made. Never edit an old entry's decision; replace it with a new entry.
 
-Status words: **Decided** (agreed, may not be built yet), **Built** (in the code), **Replaced** (no longer holds), **Open** (not decided).
+Status words: **Decided** (agreed, may not be built yet), **Decided, pending counsel review** (agreed, but a legal adviser must confirm it before it is enabled for real patients), **Built** (in the code), **Deferred** (agreed to wait), **Replaced** (no longer holds), **Open** (not decided).
 
 ---
 
@@ -18,9 +18,37 @@ Status words: **Decided** (agreed, may not be built yet), **Built** (in the code
 The Markdown files in `docs/` are the originals from now on. The earlier shared copies (PRD, Batch 2, Test Cases, Setup Guide) stayed as they were on 27/10/2026 and are no longer updated.
 **Why:** the code changes in the repository, and git keeps the history; two editable copies would drift.
 
-### D-002 · 31/10/2026 · Build order for the next features · Decided
+### D-002 · 31/10/2026 · Build order for the next features · Replaced by D-044
 The order is in `docs/pending-features.md`: platform operator setup, sign-in, facility setup, invitations, accepting an invitation, facility switching, staff management, session safety, then patients.
 **Why:** each flow needs a signed-in person from the one before it.
+
+### D-042 · 19/12/2026 · The MVP comes first; the challenge work and the hub redesign are dropped from current scope · Decided; its build order replaced by D-044
+- The Abu Dhabi challenge work (the colorectal screening demo and the screening-to-care loop) is not part of e-Reach for now.
+- The hub redesign written for it (`docs/redesign/architecture-review-2026-11-11.md`) is not a plan to build from. That covers the exchange hub, its new modules, the exchange standards and the AI layer.
+- The scope is the MVP of PRD section 3: the outpatient journey from registration to payment or claim, working with no internet. The build order of D-002 stands.
+- D-040 and the hub rows of D-041 wait until exchange between facilities is taken up again. D-038 and D-039 stand, because treatment and retention apply to the MVP; only their hub parts wait.
+**Why:** the redesign was shaped by a competition deadline, and the foundation and PRD section 3 leave exchange and AI out of the MVP.
+**Replaces in part:** D-038, D-040 and D-041, as above.
+
+### D-043 · 19/12/2026 · Off-site backups stay in the MVP · Decided
+Continuous backup to the second disk, with an encrypted copy sent to the central platform when the internet is up, stays in the first release exactly as PRD F15 and section 12 describe it. The central platform keeps its ADR-002 role: backups, audit seals and releases, with no live clinical copy.
+**Why:** each hospital has one server, so without an off-site copy a fire, theft or disk failure could lose every record.
+**Replaces in part:** D-041, which deferred backups until after the first release. The facility still controls its backups, and the platform operator is a processor for them.
+**See:** PRD F15, ADR-002, ADR-015.
+
+### D-044 · 19/12/2026 · A shorter build order, to reach the first patient sooner · Decided
+Numbers in brackets are items in `docs/pending-features.md`.
+1. Finish sign-in: fix the backoff, whose later delays cannot be reached, and add sign-out (7).
+2. Create a hospital and its clinics (9, 10), after the reusable hospital number prefix of D-018 is fixed.
+3. Invite staff by joining code, accept the invitation, and choose a facility (14, 15, 17 to 19).
+4. Record basic audit events (30).
+5. Set prices, then find and register patients, and open a visit (34 to 37, 41).
+
+Later, but before a real hospital uses e-Reach: email and passkey MFA (the authenticator app works now), the network search for a server (D-033), the PIN lock (26 to 29), audit search and sealing (31 to 33), and the remaining hospital and staff management (8, 11 to 13, 16, 20 to 25). Items 38 onwards otherwise keep their order.
+
+The corrected backoff figures and the new prefix rule are not decided here; each gets its own entry.
+**Why:** the old order put 33 items before the first patient item, so nothing a hospital could try would exist for a long time.
+**Replaces:** D-002.
 
 ---
 
@@ -122,10 +150,15 @@ SHA-1, 6 digits, 30-second steps, as every common app supports; one step of drif
 
 ## Data model and mapping
 
-### D-018 · 01/11/2026 · A facility's prefix and national code are unique among live facilities only · Built
+### D-018 · 01/11/2026 · A facility's prefix and national code are unique among live facilities only · Built; the prefix part replaced by D-047
 `ux_facility_prefix` and `ux_facility_nhfr_code` are partial indexes `WHERE deleted_at IS NULL`, like every other uniqueness rule on an editable table (PRD section 8, rule 7). A soft-deleted facility no longer holds its hospital number prefix or national facility code.
 **Replaces:** the full unique indexes in the first V2.
 **See:** V2, `PlatformSchemaRulesTests` (TC-006-20, TC-006-21).
+
+### D-047 · 19/12/2026 · A hospital number prefix is never reused · Decided
+Once a facility has held a hospital number prefix, no other facility can take it, even after the first is soft-deleted. A new migration replaces the partial index `ux_facility_prefix` with one over every row. The national facility code keeps the rule of D-018.
+**Why:** hospital numbers start with the prefix and are never reused (PRD F6). If a new facility took a deleted facility's prefix, two patients could hold the same hospital number. The cost is that a prefix entered by mistake is used up.
+**Replaces in part:** D-018.
 
 ### D-019 · 01/11/2026 · Typed IDs are mapped as primary keys through a Hibernate JavaType · Built
 Hibernate 7 refuses an `AttributeConverter` on an `@Id`. A primary key is mapped as `@Id @JavaType(FacilityIdJavaType.class) @JdbcTypeCode(SqlTypes.UUID)`. `TypedIdJavaType` in `shared` holds the shared logic, and each typed ID has a small subclass: `FacilityIdJavaType` and `UserIdJavaType` in `shared`, `ClinicIdJavaType` in `platform`. A typed ID in any other attribute keeps its `AttributeConverter`, named with an explicit `@Convert`, because entity scanning does not reach `ng.ereach.shared`, so `autoApply` on the `shared` converters has no effect.
@@ -212,6 +245,102 @@ When someone chooses "set up a new facility server" there is no invitation yet, 
 - There is no base service with generic create, read, update and delete, and no generic entity, request and response types. Insert-only records (charges, payments, audit events) must never be updated or deleted, signed clinical records are amended rather than edited, editable records are soft-deleted, and every read of patient data goes through the policy engine (PRD section 8, rules 7, 10 and 13), so a generic CRUD base would mostly hold methods that must be forbidden. Services name their domain actions instead, and each returns the response types it needs. If the same operations repeat across several modules later, they can become a shared helper then.
 **See:** `iam.services`.
 
+### D-035 · 10/11/2026 · Password sign-in backoff uses five username/IP failures · Built; window and refusal after five failures replaced by D-045
+Password sign-in keeps a global throttle row per normalized username and client IP. The first failed attempt blocks password-only retries for 15 seconds; the next four allowed failures use 30, 60, 120 and 240 seconds. After five failures every attempt is rejected with the same generic invalid-credentials problem, even one with the right password, until the window starts over. A finished sign-in removes the row, the state resets after 60 seconds from the first failure, and no account is locked or suspended.
+**Why:** a delay per username and PC slows guessing without allowing one PC to lock a user out everywhere. The global table is pre-authentication infrastructure, so it has no facility, RLS, authorship, soft-delete or `FacilityContext` behavior.
+**See:** `sign_in_throttle`, `AuthService`, `PlatformOperatorSetupTests.SignIn`, TC-007-68 to TC-007-75 and TC-007-92.
+
+### D-036 · 10/11/2026 · Sign-in runs in stages, and MFA is set up after signing in · Built; the figures of its password-plus-code limit replaced by D-045
+- A right password moves the server session to one of three stages, each a granted authority: `MFA_CODE` when the account has a confirmed MFA method, `MFA_SETUP` when it has none and its `mfa_required_by` has passed, and `SIGNED_IN` otherwise. A session at `MFA_CODE` may only send the code; one at `MFA_SETUP` may only set up and confirm MFA; everything else needs `SIGNED_IN`. Every move to a higher stage gets a new session ID (PRD F2).
+- Endpoints: `POST /api/v1/auth/sign-in` answers 200 with `next` (the stage), the confirmed `methods`, and `mfaRequiredBy` while MFA is not set up. `POST /api/v1/auth/mfa` sends the code. `POST /api/v1/auth/mfa/setup` and `/mfa/confirm` act on the session's own account, at `MFA_SETUP` or `SIGNED_IN`, and run as that account. `POST /api/v1/auth/sign-in/mfa` takes the password and the code together (item 6). `GET /api/v1/auth/session` answers the username and stage. `GET /api/v1/auth/csrf` sets the CSRF cookie. No session is 401 `AUTHENTICATION_REQUIRED`; the wrong stage is 403 `ACCESS_DENIED`.
+- A wrong or used code after a right password counts as a failure in the password backoff of D-035, with the same generic 401 `INVALID_CREDENTIALS`; when the backoff refuses, the session ends and the password is needed again. A right password alone does not clear the backoff row; only a finished sign-in does.
+- The password plus the code together works whether or not the password backoff is running, and has its own limit with the same figures as D-035 (15, 30, 60, 120 and 240 seconds, five failures, a 60-second window), kept in `mfa_failed_count`, `mfa_first_failed_at` (added by V5) and `mfa_blocked_until`. After five failures every attempt is refused until the window starts over. Every failure, including an account with no confirmed method, is the generic 401.
+- The first platform operator sets up MFA this way too: after creating the account they sign in, reach `MFA_SETUP` because their deadline is the moment they were made (D-028), and confirming the method closes the setup path (D-024). The setup path is now only `POST /api/v1/setup/platform-operator`, which runs as the INSTALLER.
+**Why:** MFA setup without a session acted on "the unconfirmed operator" for anyone on the network; acting only on the signed-in account removes that and gives every user, the operator included, one path. Counting wrong codes in the password row needs no new figures, and a code guesser still needs the password first.
+**Replaces in part:** D-029 and D-031 (the two MFA endpoints under `/api/v1/setup/platform-operator`).
+**See:** `AuthService`, `IamConfiguration`, `SignInMfaTests`, TC-007-76 to TC-007-91.
+
+### D-037 · 10/11/2026 · The sign-in alerts to the facility admin are deferred · Deferred
+PRD F2 asks for two alerts to the facility admin: when someone signs in with the password plus MFA during a backoff, and when one account fails from many PCs. Both wait for ER-009 (audit events) and for a way to deliver an alert, because an alert needs a facility to address and a channel to reach the admin, and sign-in happens before a facility is chosen. Until then nothing is sent, and nothing about these events is logged beyond what is already logged, so no password, code or username list reaches the logs. `ix_sign_in_throttle_username` already supports the "many PCs" query.
+**See:** PRD F2, `AuthServiceImpl.signInWithMfa`.
+
+### D-045 · 19/12/2026 · The sign-in backoff resets after 15 quiet minutes, not 60 seconds from the first failure · Built
+This applies to both limits: password failures (D-035) and the password plus the code together (D-036). Each keeps its own count and its own delay.
+- The delays stay 15, 30, 60, 120 and 240 seconds for failures one to five. From the fifth failure on, each further failure brings another 240 seconds.
+- Once a delay has run out, the next attempt is checked normally. The right credentials are accepted, even after five or more failures.
+- An attempt made during a delay is refused without being checked. It is not a failure, so it does not raise the count, lengthen the delay or postpone the reset.
+- Both counts start over after a finished sign-in, or 15 minutes after the last failure of either kind (`last_failed_at`) for that username and PC.
+- At the code step (`MFA_CODE`), a wrong code that brings the password count to five or more ends the session, so the password is needed again. Wrong passwords before it are part of that count. This replaces D-036's rule that the session ends when the backoff refuses.
+- The answer stays the same generic 401 `INVALID_CREDENTIALS`, and no account is ever locked.
+**Why:** the 60-second window ended before the delays did. Waiting out 15 and 30 seconds and then most of the 60-second delay already passed the window, so the count restarted, the 120 and 240 second delays were never reached, and a patient guesser had about three guesses a minute. The new rule allows about 16 an hour. The cost is that someone who fails five times waits four minutes, unless they use the password and the code together.
+No migration is needed. `first_failed_at` and `mfa_first_failed_at` no longer decide anything.
+**Replaces in part:** D-035 and D-036, as above.
+**See:** PRD F2, `SignInThrottleService`, TC-007-73, TC-007-74, TC-007-89 and TC-007-92 to TC-007-99.
+
+### D-046 · 19/12/2026 · Sign-in attempts run one at a time, cost the same for every username, and sign-out works at every stage · Built
+- Attempts for one username and PC take a database lock for their transaction, and the limit check, the password or code check and the recorded result share that transaction. Attempts sent together are then counted one by one, and the second one meets the delay of the first.
+- Sign-in always checks exactly one password hash. When the username is unknown, or belongs to a system or suspended account, it checks the hash of a password nobody has.
+- `POST /api/v1/auth/sign-out` deletes the session from the server and answers 204. It works at every stage (`MFA_CODE`, `MFA_SETUP` and `SIGNED_IN`) and ends only that session.
+**Why:** the check and the recorded failure were in separate transactions, so in a test ten wrong codes sent together were counted as five failures, and each had been checked. The quick answer for an unknown username showed which accounts exist, against D-025. A person who stops half way through sign-in on a shared PC must be able to leave nothing behind.
+**See:** `SignInThrottleService`, `AuthServiceImpl`, `AuthController`, TC-007-100 to TC-007-107.
+
+---
+
+## Data governance
+
+These four come from the research of 11/11/2026 (`docs/redesign/reports/EHR interoperability law and AI.md`, with its notes in `docs/redesign/research_notes/`). They are the maintainer's position, not legal advice, and a legal adviser must confirm them (Q-10) before they are enabled for real patients.
+
+### D-038 · 11/11/2026 · Care, and sharing for care, need no consent; other uses do · Decided, pending counsel review
+- Treatment, clinical record-keeping and disclosure to another provider for the patient's own care rely on NDPA 2023 s.30(1)(g) (medical care by a professional bound by confidentiality) and National Health Act 2014 s.27 (disclosure "as is necessary for any legitimate purpose ... in the interest of the user"). None of them needs a consent record.
+- The patient is told at registration, through a privacy notice with the items of NDPA s.27(1), including the hub and other facilities as recipients. The patient may restrict sharing with other facilities and can see who accessed their record. Every disclosure records its purpose.
+- Written consent (NHA s.26) is required for uses outside the patient's interest: research, analytics, marketing, and payer disclosures beyond the claim for their care.
+- The `payer_claim_sharing` consent of PRD F5 stays as it is until counsel says whether submitting a claim falls under NHA s.27 or the NHIA Act 2022.
+- The NDPC's GAID 2025, Art. 18(1)(b), says consent "is required" for sensitive data. The Act prevails (GAID Art. 3(2)), but an auditor may still ask, so each facility records that the patient acknowledged the notice. The acknowledgement is evidence of notice, not the lawful basis.
+**Why:** a consent gate on every referral or follow-up would stall the screening-to-care loop at the step where it already fails. The Act's own text allows sharing for care. The EU's Health Data Space and Denmark use the same pattern: a right to restrict and a log the patient can see.
+**Replaces in part:** the `cross_facility_sharing` consent type of PRD F5, which becomes a restriction the patient may set; its table is designed with the hub.
+**See:** PRD F5 and section 15.
+
+### D-039 · 11/11/2026 · Retention is a configurable schedule per record category · Decided, pending counsel review
+- No single Nigerian statutory retention period for medical records has been found, so e-Reach never claims one. Each facility keeps a retention schedule per record category, set from legally reviewed defaults, with minimum-necessary data, legal hold, and audited secure disposal (PRD section 8, rule 7).
+- Clinical records default to seven years as a facility policy. Audit, consent, financial and medico-legal records keep their own rules; audit events stay at least seven years (PRD section 15).
+- Each schedule states why its records are kept: continuing care, medico-legal defence or claims. Where no law sets a period, GAID Art. 49(3) caps storage at six months after the purpose ends, so the stated purpose is what justifies the longer period.
+**Why:** a fixed number in code would be a legal claim nobody has verified, and facilities differ.
+**See:** PRD sections 8 and 15.
+
+### D-040 · 11/11/2026 · A facility connects to the hub only with signed authority · Deferred by D-042
+- Before a facility is connected, an authorised representative signs:
+  - the platform terms;
+  - a facility onboarding form naming the facility, its representatives, modules and configuration;
+  - a processing agreement with the terms of NDPA s.29(2) and GAID Art. 34(2);
+  - a data-sharing addendum stating what clinical data may leave the facility, to whom, for what purpose and under which consent rules;
+  - a letter or board resolution naming the person empowered to sign;
+  - a technical connection authorisation listing the endpoints, credentials, certificate fingerprints, scopes and data categories.
+- The platform records who authorised the connection, under what authority, the approved scopes, the connection details and the consent requirements. An admin clicking "accept" is not enough.
+- Disconnecting a facility, or narrowing its scopes, needs the same authority and leaves the same record.
+- The processing agreement is not abbreviated "DPA", which in Nigeria reads as the Data Protection Act.
+**Why:** NHA s.29(2) makes connecting a record system to another "without authority", and linking identity to clinical data without authority, offences. A click shows acceptance, but not that the person could commit the institution.
+
+### D-041 · 11/11/2026 · Who controls which data · Decided, pending counsel review; hub rows deferred by D-042, backup deferral replaced by D-043
+
+| Data | Controller | Platform operator's role |
+| --- | --- | --- |
+| Clinical record on the facility server | The facility | Software supplier only; a processor when it gives remote support |
+| Summary a facility pushes to the hub | The facility that wrote it, for its content | Processor that stores it, under the network agreement |
+| What a reading facility views or imports | The reading facility | None |
+| Exchange-service data: patient index links, record locator, restriction register, access log, routing, screening worklist state | The platform operator | Controller of the exchange service, bound by purpose limits in the network agreement: only for the care of a patient in treatment, and every request states its purpose |
+| Platform accounts | The platform operator | Controller |
+| Operational telemetry | The platform operator, when it holds personal data such as user IDs or IP addresses; otherwise it is not personal data | Controller |
+| Facility backup and audit seal | The facility | Processor; deferred with backups |
+| Aggregated, de-identified analytics | Deferred | Needs its own lawful basis, a facility agreement and a patient opt-out before any work starts |
+
+- A role follows who decides the purposes and means of processing, not what the contract calls it. The hub's patient index, locator, restriction register, access log and worklist run on the network's rules, not on one facility's instructions, so calling the operator a processor for them would not hold.
+- What keeps clinical data from becoming a freely queryable central dataset is the purpose limits, written into the agreements and enforced by the hub, not the word "processor".
+- Consequence: the operator registers with the NDPC as a health-sector controller of major importance (GAID Schedule 7), with its own DPIA, filed before go-live, and a DPO.
+- Considered and not chosen: the facilities and the operator as joint controllers under one participation agreement, as in Carequality and TEFCA. It is closer to how those networks govern themselves, but every facility would have to understand and sign an agreement that divides the duties among all of them, and patients would have no single party to answer for their cross-facility rights. England's Spine (NHS England) and Abu Dhabi's Malaffi (ADHDS) each have a single operator.
+- Not checked: the NDPA's own wording on joint control.
+**Why:** one accountable party for the exchange service, and roles that match what each party actually decides.
+**Replaces in part:** ADR-002's description of the central platform as backup storage without a live clinical copy; backups are deferred until after the first release.
+
 ---
 
 ## Tests
@@ -230,7 +359,7 @@ A test that creates person accounts truncates `mfa_challenge, mfa_method, practi
 | # | Question | Raised | Notes |
 | --- | --- | --- | --- |
 | Q-1 | Does `medical_director` require MFA? | 27/10/2026 | Answered by D-028: yes, within 30 days, like every role that is not elevated |
-| Q-2 | Backoff figures: first delay, growth, ceiling | 22/10/2026 | To be set in ER-007 |
+| Q-2 | Backoff figures: first delay, growth, ceiling | 22/10/2026 | Answered by D-035 and D-045: 15 seconds, doubling to 240 seconds, reset after 15 minutes without a failure |
 | Q-3 | Allowed ranges for `session.idle_lock_minutes` and `session.max_hours` | 27/10/2026 | PRD F1 |
 | Q-4 | Which desktop wrapper | 28/10/2026 | Developer's choice; WebAuthn inside its webview must be tested before relying on it |
 | Q-5 | Which WebAuthn library | 01/11/2026 | See D-016 |
@@ -238,3 +367,4 @@ A test that creates person accounts truncates `mfa_challenge, mfa_method, practi
 | Q-9 | How does the app find a new server for "set up a new facility server", before any invitation exists: a typed address, or a search of the hospital network? | 01/11/2026 | Answered by D-033: a typed address, with a search of the hospital network as a fallback |
 | Q-7 | Column name for a user reference: V3 uses `user_account_id`, the planned V4 to V9 tables use `user_id` | 01/11/2026 | Pick one before V4 is written |
 | Q-8 | Is `user_account.must_change_password` still needed, now that invited staff choose their own password? | 01/11/2026 | Answered by D-023: only for an admin-forced reset |
+| Q-10 | Counsel review of D-038 to D-041. In particular: does submitting a claim fall under NHA s.27 or the NHIA Act, or does it need consent? Does an electronic signature satisfy NHA s.26's "in writing"? How does the NDPA treat joint control? Is the notice acknowledgement enough for an NDPC audit under GAID Art. 18(1)(b)? Which retention defaults should each record category get? | 11/11/2026 | Legal adviser and data protection lead; PRD section 16 |
