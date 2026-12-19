@@ -158,7 +158,8 @@ class MfaSecretCipherTests {
 		// Given a Spring context holding MfaSecretCipher, and a random key for the second run.
 		ApplicationContextRunner contextRunner = new ApplicationContextRunner()
 				.withConfiguration(AutoConfigurations.of(PropertyPlaceholderAutoConfiguration.class))
-				.withUserConfiguration(MfaSecretCipher.class);
+				.withUserConfiguration(MfaSecretCipher.class)
+				.withPropertyValues("ereach.mfa.encryption-key=");
 		byte[] key = new byte[32];
 		new SecureRandom().nextBytes(key);
 
