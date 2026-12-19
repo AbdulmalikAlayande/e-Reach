@@ -12,7 +12,8 @@ public enum IamProblem implements ProblemType {
 	/** An MFA method that exists but is not built yet (D-026). */
 	MFA_METHOD_NOT_AVAILABLE(501, "This MFA method is not available yet"),
 	/** Only where someone chooses a username; sign-in never says this (D-025). */
-	USERNAME_TAKEN(409, "This username is not available");
+	USERNAME_TAKEN(409, "This username is not available"),
+	INVALID_CREDENTIALS(401, "Sign-in failed");
 
 	private final int status;
 	private final String title;
