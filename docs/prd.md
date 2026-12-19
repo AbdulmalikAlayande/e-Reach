@@ -18,6 +18,10 @@ e-Reach MVP runs the outpatient department of a Nigerian general hospital, from 
 | 1.5 | 19/10/2026 | After ER-004a and the ER-006 design review: the repository splits into server/ (the Maven build) and client/ (the frontend), with the 2023 code in 2023-archive/; modules live under ng.ereach.facilityserver; shared is a plain-Java module holding only typed IDs and Money, so the error handler and base entity move to facility-server as ER-004b; Money's overflow, rounding and negative-amount rules; uuid-creator confirmed and versions pinned; F1 adds the national facility code and the state registration; the facility table itself has no row-level security; policies carry WITH CHECK; every migration secures its own tables; glossary adds clinic, facility group and basis point; the Definition of Done requires the ticket's test cases; links to the Test Cases book |
 | 1.6 | 27/10/2026 | During ER-006: section 8 rule 19, every write has a named author filled in by the database, with system actors (B2-12); row\_version is NOT NULL DEFAULT 0; F1 adds an optional facility address and phone number and says how setting values are stored, with the open question on number ranges; F2 takes the 22/10/2026 sign-in decisions: backoff per username and PC instead of an account lock, password plus MFA past a backoff, MFA for clinical roles within 30 days, hardware keys, encrypted TOTP secret, new session ID at every gain in power (B2-13); ER-004b in progress, with the base entity as built; progress on 27/10/2026; glossary adds system actor, backoff, MFA and hardware key; section 9 lists sign\_in\_throttle and user\_security\_key and the facility's nhfr\_code, address and phone; open questions add the setting ranges, the backoff figures, the clinical roles for MFA, where the catalogues are created, and the Auth Library's questions 5 to 9 |
 | 1.9 | 01/11/2026 | The setup code is dropped; the desktop app's start screen offers signing in or setting up a new facility server, which creates the first operator only on a server with none (D-031); the joining code and its email link carry the facility server's address (D-032); setting up finds the new server by its typed address, with a search of the hospital network as a fallback (D-033) |
+| 1.11 | 10/11/2026 | F2: sign-in runs in stages, with the MFA code after the password, MFA setup for anyone past their deadline (the first operator included) and the password plus MFA together as the way past a backoff with its own limit (D-036); the two facility admin alerts are deferred to ER-009 (D-037); the endpoint list follows D-036 |
+| 1.12 | 11/11/2026 | Data governance, pending counsel review: care and sharing for care need no consent, the patient may restrict sharing, and `cross_facility_sharing` becomes a restriction (D-038); retention follows configurable schedules per record category (D-039); a facility connects to the hub only with signed authority (D-040); who controls which data (D-041); F5, the assumptions table and section 16 updated |
+| 1.13 | 19/12/2026 | The MVP comes first: the hub redesign is out of current scope, and its data governance waits with it (D-042); off-site backups confirmed in the first release, F15 unchanged (D-043); a shorter build order inside Sprint 1 (D-044); F2: the sign-in backoff resets after 15 minutes without a failure, and from the fifth failure each wait is 240 seconds (D-045); F1: a hospital number prefix is never reused (D-047) |
+| 1.10 | 10/11/2026 | F2 records the built password sign-in backoff: five username/IP failures with 15, 30, 60, 120 and 240 second delays, a generic sixth rejection, reset on success, and no account lock (D-035) |
 | 1.8 | 01/11/2026 | Item 1 decisions (decision log D-021 to D-030): usernames stored as typed and unique ignoring case; every person has an email; no temporary passwords; the installer step is a first-run screen behind a one-time setup code and finishes only when the operator's MFA is confirmed; it offers all three MFA methods; every staff role needs MFA, elevated roles at once; what account screens may reveal; QR codes drawn with ZXing |
 | 1.7 | 01/11/2026 | From ER-004b and the ER-007 design (decision log D-003 to D-017): `shared` may use Spring and holds the error module and the base entity; RFC 9457 details in section 10 (type URIs, `instance`, `about:blank`, 412 and 428); the client is an installed desktop app, not a PWA; the first platform operator is created by the installer and being an operator is a flag on the account; staff join by invitation instead of a one-time password shown on screen; MFA methods are an authenticator app, an email code or a facility-issued passkey; section 9 adds `mfa_method` and `mfa_challenge`; open questions updated |
 
@@ -456,7 +460,7 @@ Before any facility exists, the installer creates the first platform operator (d
 
 - [ ] The installer's operator step refuses to run when an operator already exists.
 - [ ] A new facility has no staff until its first `facility_admin` accepts an invitation.
-- [ ] The hospital number prefix is unique across the platform, 2 to 6 capital letters, and cannot be changed once a patient is registered.
+- [ ] The hospital number prefix is unique across the platform, never reused even after its facility is deleted (D-047), 2 to 6 capital letters, and cannot be changed once a patient is registered.
 - [ ] The national facility code and the state registration are optional, stored exactly as written with no format check, and the national facility code, when given, is unique across the platform.
 - [ ] Clinic codes are unique within a facility; a clinic with open visits cannot be deactivated.
 - [ ] Two facilities can each have a clinic with the same code, such as GOPD; they are separate clinics, and each facility sees only its own.
@@ -491,7 +495,7 @@ Before any facility exists, the installer creates the first platform operator (d
 **Rules**
 
 - Usernames belong to their user: they are stored exactly as typed, and are unique across the platform ignoring case, so `Amina.Bello` and `amina.bello` cannot both exist (decision log D-021). In the MVP the facility server creates and checks accounts itself; before a second facility joins, the central platform becomes the owner of accounts and practitioner profiles, and facilities work from a cached copy (decision B2-2 in section 17).
-- Passwords: at least 10 characters, hashed with Argon2id, never logged. Failed sign-ins are slowed down, never turned into an account lock: a backoff keyed on the username plus the PC's IP address makes each further attempt from that PC wait longer, so someone at another PC cannot lock a user out. When one account fails from many PCs, the facility admin is alerted. During a backoff the user can still sign in from that PC with the password and MFA together, checked in one request with one generic error and its own attempt limit; each such sign-in writes an audit event and alerts the facility admin. Open question: the backoff figures (first delay, growth, ceiling) are set in ER-007. The unlock PIN is hashed with Argon2id too.
+- Passwords: at least 10 characters, hashed with Argon2id, never logged. Failed sign-ins are slowed down, never turned into an account lock: a backoff keyed on the normalized username plus the PC's IP address makes the PC wait 15, 30, 60, 120 and 240 seconds after failures one to five, and 240 seconds after every later failure. An attempt during a delay is refused unchecked, with the same generic invalid-credentials problem, and does not count as a failure. Once the delay has run out, the right password is accepted. The count starts over after a finished sign-in, or 15 minutes after the last failure. At the code step, a wrong code that is the fifth or a later failure also ends the session, so the password is needed again (D-045). Someone at another PC cannot lock a user out. When one account fails from many PCs, the facility admin is alerted (deferred to ER-009, D-037). During a backoff the user can still sign in from that PC with the password and MFA together, checked in one request with one generic error and its own attempt limit (the same figures, D-036 and D-045); each such sign-in writes an audit event and alerts the facility admin (both deferred to ER-009, D-037). The unlock PIN is hashed with Argon2id too (D-035).
 - MFA is required for every staff role (D-028). Platform operators, `facility_admin` and `data_protection_lead` need it at once; every other role within 30 days of getting it. A person's deadline is the earliest any of their roles sets, and gaining an elevated role moves it to that moment. Before the deadline a user without MFA has no MFA way past a backoff; from the deadline, sign-in cannot finish until they set it up.
 - Nobody is given a temporary password: the operator and invited staff choose their own. `must_change_password` is set only when an admin forces a reset after a suspected leak (D-023).
 - Sign-in never says whether the username or the password was wrong. A screen where someone chooses a username may say it is taken, with 409 `USERNAME_TAKEN` and without repeating it, because it is reached only while setting up a server that has no operator, or with a valid joining code; an invitation to an email that already has an account sends the person to the facility switcher instead (D-025).
@@ -519,7 +523,7 @@ Before any facility exists, the installer creates the first platform operator (d
 - [ ] The session ID changes at sign-in, PIN unlock, facility switch and step-up, and the old ID is refused.
 - [ ] A system account cannot sign in.
 
-**Endpoints:** `POST /auth/sign-in`, `POST /auth/mfa`, `POST /auth/select-facility`, `POST /auth/unlock`, `POST /auth/sign-out`, `POST /users`, `GET /users?query=`, `POST /users/{id}/memberships`, `POST /memberships/{id}/roles`, `DELETE /memberships/{id}/roles/{roleCode}`, `PUT /users/{id}/practitioner-profile`. Invitation and MFA-method endpoints are designed in ER-007 and replace `POST /users` as the way staff are added.
+**Endpoints:** `GET /auth/csrf`, `POST /auth/sign-in`, `POST /auth/sign-in/mfa`, `POST /auth/mfa`, `POST /auth/mfa/setup`, `POST /auth/mfa/confirm`, `GET /auth/session` (D-036), `POST /auth/select-facility`, `POST /auth/unlock`, `POST /auth/sign-out`, `POST /users`, `GET /users?query=`, `POST /users/{id}/memberships`, `POST /memberships/{id}/roles`, `DELETE /memberships/{id}/roles/{roleCode}`, `PUT /users/{id}/practitioner-profile`. Invitation and MFA-method endpoints are designed in ER-007 and replace `POST /users` as the way staff are added.
 
 **Tables:** `user_account`, `mfa_method`, `mfa_challenge`, `practitioner_profile`, `facility_membership`, `role_assignment`, sign\_in\_throttle, user\_security\_key, an invitation table still to be designed (ER-007), and Spring Session's spring\_session and spring\_session\_attributes (created by migration V1\_1 from the library's own schema file).
 
@@ -649,9 +653,9 @@ when:
 | --- | --- | --- | --- |
 | `payer_claim_sharing` | Send this visit's diagnoses and services to the named payer | The facility, for that payer | Claim submission (F13) |
 | `sms_contact` | Contact the patient by SMS or WhatsApp | The facility | Phase 2 reminders; recorded now |
-| `cross_facility_sharing` | Let other facilities read this record | Named facility or all | Phase 3; recorded now |
+| `cross_facility_sharing` | Replaced by D-038: sharing with another provider for the patient's own care needs no consent, and the patient may instead restrict it. The restriction's table waits until exchange between facilities is taken up (D-042) | Named facility or all | Phase 3 |
 
-Treatment at the facility does not need a consent record in the MVP; the patient's attendance and the National Health Act's treatment provisions cover it (assumed, pending legal review).
+Treatment, clinical record-keeping and sharing with another provider for the patient's own care need no consent record (NDPA s.30(1)(g), NHA s.27). The patient is told at registration and the facility records the acknowledgement. Written consent is needed for uses outside the patient's interest: research, analytics, marketing, and payer disclosures beyond the claim for their care. `payer_claim_sharing` stays until counsel decides whether a claim needs it (D-038, pending counsel review).
 
 **Rules**
 
@@ -1152,7 +1156,7 @@ Six two-week sprints build the MVP, then a two-week pilot. Each sprint ends with
 
 ### Sprint 1 tickets
 
-Do ER-001 to ER-004a in order; they unblock everything else. ER-004b is built inside ER-006, with the first entity. After that, ER-005 to ER-012 can run in parallel.
+Do ER-001 to ER-004a in order; they unblock everything else. ER-004b is built inside ER-006, with the first entity. After that, ER-005 to ER-012 can run in parallel; within them, decision log D-044 sets which features come first.
 
 | Ticket | What to build | Spec | Status |
 | --- | --- | --- | --- |
@@ -1209,7 +1213,7 @@ These were decided without confirmation from the pilot hospital. Each is built a
 | Payment gates | Lab and pharmacy need clearance by default; consultation does not; emergencies always skip | Validate before patients |
 | Receipts | Gapless numbering on by default | Validate before patients |
 | Payments | Whole lines only, no part-payment of a line | Low-risk |
-| Sessions | Idle lock after 10 minutes, full sign-in once per 12-hour shift, lock after 5 failed attempts in 15 minutes | Low-risk |
+| Sessions | Idle lock after 10 minutes, full sign-in once per 12-hour shift, failed sign-ins slowed per username and PC, never an account lock (D-045) | Low-risk |
 | Step-up and PIN | A step-up lasts 5 minutes; three wrong PINs on a locked session end it | Validate before patients |
 | Treatment access | Read-only for 24 hours after the visit closes; ends at once on handover | Validate before patients |
 | Break-glass | 60 minutes, reviewed within 7 days | Validate before patients |
@@ -1225,8 +1229,9 @@ These were decided without confirmation from the pilot hospital. Each is built a
 | Idempotency | Idempotency keys expire after 24 hours | Low-risk |
 | Version support | The central platform accepts each message format for 12 months after its successor ships; facilities are warned 90 days before support ends | Low-risk |
 | Devices (Phase 2) | A device caches open visits in its user's clinic and patients seen there in the last 7 days | Low-risk |
-| Retention | Audit events kept at least 7 years; an approved disposal process for everything else | Legal |
-| Treatment consent | Treatment needs no separate consent record; attendance and the National Health Act cover it | Legal |
+| Retention | Audit events kept at least 7 years; every other record category follows a configurable, legally reviewed schedule that states its purpose, with clinical records defaulting to 7 years as facility policy (D-039) | Legal |
+| Treatment consent | Treatment and sharing for the patient's own care need no consent record (NDPA s.30(1)(g), NHA s.27); the notice is acknowledged; other uses need written consent (D-038) | Legal |
+| Data control | The facility controls its clinical record; the platform operator is a processor for its backups and audit seals (D-041, D-043); the rules for an exchange hub wait with the hub (D-042) | Legal |
 | Central backups | Encrypted backups containing clinical data are stored at the central platform | Legal |
 
 ### Open questions
@@ -1236,7 +1241,6 @@ These were decided without confirmation from the pilot hospital. Each is built a
 - What are the pilot hospital's current card and consultation fees, clinic list and hospital number format?
 - Which state is the pilot hospital in, and what are its national facility code and its state registration number (from HEFAMAA if it is in Lagos)?
 - Which numbers may `session.idle_lock_minutes` and `session.max_hours` take? Until decided, any whole number is accepted (F1).
-- What are the backoff figures: the first delay, how fast it grows, and its ceiling (F2, ER-007)?
 - Which desktop wrapper does the client use (Tauri, Electron or another), and does WebAuthn work with a security key inside its window (decision log D-011)?
 - Which WebAuthn library: Yubico's java-webauthn-server is suggested (D-016)?
 - What does the invitation table hold, and how long does a joining code last (D-010)?
@@ -1268,7 +1272,7 @@ These must be answered by the named people before the matching feature is enable
 | --- | --- | --- |
 | Clinical | Vital-sign thresholds and the approach for children; allergy and duplicate-therapy warning scope; result acknowledgement and escalation times; which cadres may verify results and adjust stock; break-glass reasons and duration | Clinical champion, lab head, chief pharmacist |
 | Financial | Payment gates; gapless receipts; refund and credit approval; which payers the hospital bills most; each payer's claim template, submission channel, pre-authorisation process, rejection codes, payment cycle, and whether it pays by capitation or fee-for-service; how tariffs are updated | Accounts officer, insurance desk |
-| Legal | Retention periods; the lawful basis for treatment without a consent record; a privacy notice that covers central backups; a data processing agreement with the host; whether NDPC registration applies | Legal adviser, data protection lead |
+| Legal | Retention defaults per record category (D-039); the lawful basis for treatment and care sharing without a consent record, and whether a claim needs consent (D-038); the operator's NDPC registration, DPIA and DPO as processor of the facilities' backups (D-041, D-043); the privacy notice given at registration; the hub's legal questions wait with the hub (D-042); see decision log Q-10 | Legal adviser, data protection lead |
 | Pilot | Who owns the hospital and whether a state system already runs there; its state, national facility code and state registration certificate; clinic list, fees and hospital number format; clinical champion and data protection lead; PCs, network and power at the site | Hospital management |
 | University (later) | Who is eligible, how eligibility is checked and when it ends; covered services; dependants and visitors; any student or staff records integration; separation of clinical from academic and employment records; reporting needs | Health centre, before any university configuration is built |
 
