@@ -3,6 +3,7 @@ package ng.ereach.facilityserver.iam.controllers;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.validation.Valid;
+import ng.ereach.facilityserver.iam.dtos.JoinFacilityRequest;
 import ng.ereach.facilityserver.iam.dtos.MfaConfirmRequest;
 import ng.ereach.facilityserver.iam.dtos.MfaResponse;
 import ng.ereach.facilityserver.iam.dtos.MfaSetupRequest;
@@ -87,6 +88,14 @@ class AuthController {
 												   HttpServletRequest servletRequest, HttpServletResponse servletResponse) {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 				.body(authService.selectFacility(new FacilityId(request.facilityId()), servletRequest, servletResponse));
+	}
+
+	/** The joining code is the permission, as it is for a new person. */
+	@PostMapping("/join-facility")
+	ResponseEntity<SessionResponse> joinFacility(@Valid @RequestBody JoinFacilityRequest request,
+												 HttpServletRequest servletRequest, HttpServletResponse servletResponse) {
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+				.body(authService.joinFacility(request, servletRequest, servletResponse));
 	}
 
 	@PostMapping("/sign-out")
