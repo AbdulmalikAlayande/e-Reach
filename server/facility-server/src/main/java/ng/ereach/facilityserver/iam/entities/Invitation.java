@@ -4,6 +4,7 @@ import jakarta.persistence.Column;
 import jakarta.persistence.Convert;
 import jakarta.persistence.Entity;
 import jakarta.persistence.Id;
+import ng.ereach.facilityserver.iam.entities.enums.Cadre;
 import ng.ereach.facilityserver.iam.entities.enums.StaffRole;
 import ng.ereach.shared.converters.FacilityIdConverter;
 import ng.ereach.shared.converters.UserIdConverter;
@@ -52,6 +53,11 @@ public class Invitation extends BaseEntity {
 	@Convert(converter = UserIdConverter.class)
 	private UserId acceptedBy;
 
+	private Cadre cadre;
+	private String licenceBody;
+	private String licenceNumber;
+	private String specialty;
+
 	protected Invitation() {}
 
 	public Invitation(FacilityId facilityId, byte[] codeHash, Instant expiresAt, List<StaffRole> roles, String fullName,
@@ -65,6 +71,27 @@ public class Invitation extends BaseEntity {
 		this.email = email.toLowerCase(Locale.ROOT);
 		this.validFrom = validFrom;
 		this.validTo = validTo;
+	}
+
+	/** The licence the person's profile will hold; only for a clinician. */
+	public void setLicence(Cadre cadre, String licenceNumber, String specialty) {
+		this.cadre = cadre;
+		this.licenceBody = cadre.getLicenceBody();
+		this.licenceNumber = licenceNumber;
+		this.specialty = specialty;
+	}
+
+	/** Null for anyone who is not a clinician. */
+	public Cadre getCadre() {
+		return cadre;
+	}
+
+	public String getLicenceNumber() {
+		return licenceNumber;
+	}
+
+	public String getSpecialty() {
+		return specialty;
 	}
 
 	public void setPhone(String phone) {
