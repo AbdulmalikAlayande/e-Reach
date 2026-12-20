@@ -87,7 +87,7 @@ public class TransactionContextHookTest extends PostgresIntegrationTest {
 	public void configureDatabaseAccessAndSeedDatabase() {
 		databaseTableOwner = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "ereach_owner", "ereach_owner"));
 		
-		databaseTableOwner.execute("TRUNCATE role_assignment, facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
+		databaseTableOwner.execute("TRUNCATE idempotency_record, role_assignment, facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
 		databaseTableOwner.update("INSERT INTO state (code, name) VALUES ('LA', 'Lagos'), ('OG', 'Ogun')");
 		databaseTableOwner.update("""
 			INSERT INTO lga (code, state_code, name)
