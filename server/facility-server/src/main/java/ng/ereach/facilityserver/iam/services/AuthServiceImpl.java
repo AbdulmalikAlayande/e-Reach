@@ -3,6 +3,7 @@ package ng.ereach.facilityserver.iam.services;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import ng.ereach.facilityserver.iam.dtos.FacilityChoice;
 import ng.ereach.facilityserver.iam.dtos.MfaResponse;
 import ng.ereach.facilityserver.iam.dtos.MfaVerifyRequest;
 import ng.ereach.facilityserver.iam.dtos.SessionResponse;
@@ -22,6 +23,7 @@ import ng.ereach.facilityserver.iam.repositories.UserAccountRepository;
 import ng.ereach.facilityserver.platform.FacilityContext;
 import ng.ereach.shared.errors.EReachException;
 import ng.ereach.shared.errors.RecordNotFoundException;
+import ng.ereach.shared.id.FacilityId;
 import ng.ereach.shared.id.UserId;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -57,6 +59,7 @@ class AuthServiceImpl implements AuthService {
 	private final UserAccountRepository userAccountRepository;
 	private final MfaMethodRepository mfaMethodRepository;
 	private final MFAService mfaService;
+	private final MembershipService membershipService;
 	private final PasswordEncoder passwordEncoder;
 	private final SignInThrottleService throttleService;
 	private final TransactionTemplate transaction;
@@ -67,11 +70,13 @@ class AuthServiceImpl implements AuthService {
 	private final SecurityContextRepository securityContextRepository = new HttpSessionSecurityContextRepository();
 
 	AuthServiceImpl(UserAccountRepository userAccountRepository, MfaMethodRepository mfaMethodRepository,
-					MFAService mfaService, PasswordEncoder passwordEncoder, SignInThrottleService throttleService,
+					MFAService mfaService, MembershipService membershipService, PasswordEncoder passwordEncoder,
+					SignInThrottleService throttleService,
 					TransactionTemplate transaction, JdbcTemplate jdbcTemplate, Clock clock) {
 		this.userAccountRepository = userAccountRepository;
 		this.mfaMethodRepository = mfaMethodRepository;
 		this.mfaService = mfaService;
+		this.membershipService = membershipService;
 		this.passwordEncoder = passwordEncoder;
 		this.throttleService = throttleService;
 		this.transaction = transaction;
@@ -243,7 +248,30 @@ class AuthServiceImpl implements AuthService {
 
 	@Override
 	public SessionResponse currentSession() {
-		return new SessionResponse(currentUser().username(), currentStage());
+		return describe(currentUser(), currentStage());
+	}
+
+	@Override
+	public SessionResponse selectFacility(FacilityId facilityId, HttpServletRequest servletRequest,
+										  HttpServletResponse servletResponse) {
+		SignedInUser user = currentUser();
+		if (membershipService.currentFacility(new UserId(user.userId()), facilityId).isEmpty()) {
+			throw new RecordNotFoundException("You cannot work in this facility now.");
+		}
+		// The audit event of switching facility waits for ER-009.
+		SignedInUser inside = user.in(facilityId.uuid());
+		promote(inside, SignInStage.SIGNED_IN, servletRequest, servletResponse);
+		return describe(inside, SignInStage.SIGNED_IN);
+	}
+
+	private SessionResponse describe(SignedInUser user, SignInStage stage) {
+		if (stage != SignInStage.SIGNED_IN) {
+			return new SessionResponse(user.username(), stage, null, List.of());
+		}
+		List<FacilityChoice> facilities = membershipService.currentFacilities(new UserId(user.userId()));
+		FacilityChoice chosen = user.facilityId() == null ? null : facilities.stream()
+				.filter(facility -> facility.id().equals(user.facilityId().toString())).findFirst().orElse(null);
+		return new SessionResponse(user.username(), stage, chosen, facilities);
 	}
 
 	@Override
