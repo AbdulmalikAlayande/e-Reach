@@ -441,6 +441,33 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-007-131 | A membership that ends stops the very next request | A person working in Isolo, also a member of Ikorodu | the Isolo membership is suspended | the next request is 403 `FACILITY_ACCESS_ENDED`; the session shows none chosen and only Ikorodu, which can be chosen | API | F2, D-051 | SelectFacilityTests | Passing |
 | TC-007-132 | Only a finished sign-in chooses a hospital | No session; then a session at `MFA_CODE` of a person with a membership | each chooses the hospital | 401 `AUTHENTICATION_REQUIRED`, then 403 `ACCESS_DENIED`; the session at `MFA_CODE` lists no hospitals | API | F2, D-051 | SelectFacilityTests | Passing |
 
+## Ticket ER-008, part 1: the role check
+
+**Goal:** prove that written policies decide what each role may do. Sources: PRD F3, ADR-008 and D-052. **Out of scope here:** policies as SQL conditions for lists, purpose, care relationships, and recording the policy set (ER-009).
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-008-01 | No matching policy means no | A policy that allows action A to role R | R, another role, and nobody at all ask for A; then R asks for B | yes, no, no; no | Unit | F3 | PolicySetTests | Passing |
+| TC-008-02 | A deny beats an allow | One policy allowing A to R, and one denying A to S | someone with R asks for A, then someone with R and S | yes, then no | Unit | F3 | PolicySetTests | Passing |
+| TC-008-03 | A policy that cannot be used stops the start | A policy with an unknown key, an unknown condition, an unknown effect, a role that does not exist, no condition, or no action; then two with one id | each set is read | an error that names the file, every time | Unit | F3, ADR-008 | PolicySetTests | Passing |
+| TC-008-04 | The release's policies give each role exactly its actions | The policy files of this release | every known role asks for every action | only `platform_operator` may `facility.create` and `facility.invite_first_admin`; only `facility_admin` may `invitation.create` | Unit | PRD section 4, F3 | PolicySetTests | Passing |
+| TC-008-05 | No endpoint is forgotten | The running server | every endpoint except sign-in, set-up and accepting an invitation is listed | each declares an action, and a policy allows that action to someone | API | F3, ARCHITECTURE rule 6 | EndpointPermissionTests | Passing |
+
+## Ticket ER-007, part 6: invitations by the facility admin
+
+**Goal:** prove the second half of item 14 of `docs/pending-features.md`: a facility admin invites staff to the hospital they are working in. Sources: PRD F2, D-010, D-012, D-050 and D-052.
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-007-134 | A facility admin invites a clinician | A facility admin working in Isolo | they invite a nurse with a licence, and the nurse accepts and signs in | 201 each time; membership and role `nurse` in Isolo; a profile with cadre `nurse`, body `NMCN`, the number and the specialty; MFA needed in 30 days, so sign-in finishes at once | API | F2, D-012, D-028, D-052 | InviteStaffTests | Passing |
+| TC-007-135 | Only a facility admin invites staff | No session; the operator with no facility; a records officer working in Isolo | each invites | 401 `AUTHENTICATION_REQUIRED`; 409 `FACILITY_NOT_CHOSEN`; 403 `ACCESS_DENIED`; no invitation | API | F2, F3, D-052 | InviteStaffTests | Passing |
+| TC-007-136 | A removed role stops the very next request | A facility admin who has just invited someone | their role is removed and they invite again in the same session | 403 `ACCESS_DENIED` | API | F2, F3 | InviteStaffTests | Passing |
+| TC-007-137 | The licence must fit the roles | A facility admin | they invite a doctor without a licence, a nurse with a doctor's licence, a cashier with a licence, someone with no role, and someone with the role `platform_operator` | 400 `VALIDATION_FAILED` each time, naming the field | API | F2, D-009, D-052 | InviteStaffTests | Passing |
+| TC-007-138 | Inviting a person again replaces only their own invitation | Unused invitations of two people | one of them is invited again | their first code is refused; their second and the other person's work | API | D-050 | InviteStaffTests | Passing |
+| TC-007-139 | A member, or a licence of someone else, is refused | A nurse who works at Isolo | they are invited again; then another nurse is invited with the same licence number | 409 `ALREADY_MEMBER`, then 409 `LICENCE_TAKEN` | API | F2, D-012, D-052 | InviteStaffTests | Passing |
+| TC-007-140 | Two invitations with one licence make one account | Two unused invitations that name the same licence | both are accepted | 201, then 409 `LICENCE_TAKEN`; the second has no account, and their code is unused | API | D-012, D-052 | InviteStaffTests | Passing |
+| TC-007-141 | A person can hold several roles | A facility admin | they invite someone as `cashier` and `data_protection_lead`, who accepts and signs in | both roles; `MFA_SETUP` at once, because one role is elevated | API | F2, D-028 | InviteStaffTests | Passing |
+
 ## Traceability
 
 Every PRD rule or feature a ticket touches should be proved by at least one case. A rule with no case is a gap; a case with no rule is either a missing requirement or a case that should not exist.
@@ -461,6 +488,8 @@ Every PRD rule or feature a ticket touches should be proved by at least one case
 | F1 step 2; D-010, D-050 | The operator invites a hospital's first facility admin with a single-use code kept only as a hash | TC-007-109 to TC-007-116 |
 | F2 step 3; D-010, D-025, D-050 | An invited person makes their own account, membership and roles with a code that works once | TC-007-117 to TC-007-124 |
 | F2, memberships and facility switch; D-051 | A person works in one facility at a time, only while the membership is current, and a stale tab cannot save into another | TC-007-125 to TC-007-132 |
+| F3; ADR-008; D-052 | Every endpoint declares an action, and only a written policy allows it | TC-008-01 to TC-008-05, TC-007-135, TC-007-136 |
+| F2 steps 1 and 2; D-052 | A facility admin invites staff, with the licence each clinical role needs | TC-007-134 to TC-007-141 |
 | Section 10; ADR-019 | Every error is one RFC 9457 shape with a stable code, and nothing internal leaks | TC-004B-01 to TC-004B-07 |
 | F1, installer step; D-008 | The first platform operator is created only while none exists, by the INSTALLER actor | TC-007-25, TC-007-34, TC-007-42 to TC-007-45, TC-007-59 |
 | F2, passwords and PINs; ADR-007 | Passwords of 10 or more characters and 4 to 6 digit PINs, kept only as Argon2id hashes, never logged | TC-007-26, TC-007-36 to TC-007-39, TC-007-57, TC-007-58 |
