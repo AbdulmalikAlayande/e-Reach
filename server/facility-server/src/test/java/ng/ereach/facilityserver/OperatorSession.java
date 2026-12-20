@@ -18,10 +18,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
-/** A new server whose first platform operator, Amina Bello, has finished signing in through the real endpoints. */
+/** A signed-in person, usually Amina Bello, the first platform operator of a new server, through the real endpoints. */
 public final class OperatorSession {
-
-	private static final String PASSWORD = "{\"username\": \"amina.bello\", \"password\": \"Ikeja-General-26\"}";
 
 	private final MockMvc mockMvc;
 	private Cookie cookie;
@@ -44,7 +42,18 @@ public final class OperatorSession {
 				{"fullName": "Amina Bello", "username": "amina.bello", "email": "amina.bello@primexhospital.ng",
 				 "password": "Ikeja-General-26", "pin": "4821"}
 				""", Ids.newId().toString()).andExpect(status().isCreated());
-		session.keepCookie(session.send("/api/v1/auth/sign-in", PASSWORD, Ids.newId().toString()).andExpect(status().isOk()));
+		return signIn(mockMvc, "amina.bello", "Ikeja-General-26");
+	}
+
+	/** Signs a person in, setting up an authenticator app first when sign-in asks for it. */
+	public static OperatorSession signIn(MockMvc mockMvc, String username, String password) throws Exception {
+		OperatorSession session = new OperatorSession(mockMvc);
+		ResultActions answer = session.send("/api/v1/auth/sign-in", "{\"username\": \"" + username + "\", \"password\": \""
+				+ password + "\"}", null).andExpect(status().isOk());
+		session.keepCookie(answer);
+		if (!"MFA_SETUP".equals(JsonPath.read(answer.andReturn().getResponse().getContentAsString(), "$.next"))) {
+			return session;
+		}
 		String key = JsonPath.read(session.send("/api/v1/auth/mfa/setup", "{\"method\": \"totp\"}", Ids.newId().toString())
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.manualEntryKey");
 		String code = AuthenticatorSecretGenerator.generateCode(AuthenticatorSecretGenerator.decodeBase32(key),
