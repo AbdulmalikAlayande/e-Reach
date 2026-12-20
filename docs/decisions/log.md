@@ -129,6 +129,22 @@ The operator or a facility admin invites a person with roles, department, dates 
 **Replaces:** the one-time password shown on screen (PRD F1 step 2, F2 step 3).
 **Not yet designed:** the invitation table and endpoints (ER-007).
 
+### D-050 · 20/12/2026 · What a joining code is, who may invite, and what waits · Built, except the facility admin's invitations and joining with an existing account
+- A joining code is the server's address, a slash and 16 random characters, such as `ereach.local/K7QF-9M2X-TR4H-W8NC`. The characters are digits and capital letters without I, L, O and U, so none is mistaken for another on paper. They hold 80 random bits. The address comes from the setting `ereach.server.address` (`EREACH_SERVER_ADDRESS`), which defaults to `ereach.local`.
+- The database keeps only the SHA-256 of the 16 characters. The code is shown once, to the person who invites.
+- A code lasts 7 days and works once. A mistake such as a taken username does not use it up.
+- The platform operator invites only a facility's first `facility_admin`, and names the facility in the address, because an operator belongs to none. This is the only request that does. While the facility has a current facility admin, it is refused with 409 `FACILITY_HAS_ADMIN`; if the last one has left or is suspended, the operator can invite again, or nobody could.
+- Everyone else is invited by the facility admin, for the facility they are working in.
+- A new invitation replaces the unused one: for the operator, any unused invitation of that facility.
+- Accepting makes the account, the membership and its roles together, and the new person is the author of those rows. An unknown, replaced, expired or used code gets one answer, 422 `JOINING_CODE_INVALID`. A code for an email that already has an account gets 409 `ACCOUNT_EXISTS`, which only the holder of a working code can see (D-025).
+- Invitations are outside the safe retries of D-048, because a stored answer would hold the code. A retry is harmless: it makes a new code and cancels the one before it.
+- The code is not emailed yet. Email arrives with email MFA, before a real hospital uses e-Reach.
+- Every `@BeforeEach` that empties tables now truncates `invitation` too (adds to D-017 and D-030).
+- The first part of the policy engine (ER-008) reads the YAML policies and answers whether a role may do an action. Turning policies into SQL conditions waits for patient search, the first list that needs it.
+**Why:** the inviter hands the code over on paper or by phone, so it must be short enough to type and too long to guess.
+**Replaces in part:** D-010, which let the operator invite anyone, and the plan in D-048 to build the whole policy engine at this step. This answers Q-6.
+**See:** V8, `InvitationService`, `JoiningCodes`, TC-007-109 to TC-007-124.
+
 ### D-011 · 28/10/2026 · The client is an installed desktop application · Decided
 The SvelteKit UI ships as an installed program with its own installer, running in a borderless window. The wrapper (Tauri, Electron or another) is the developer's choice. For WebAuthn, the window that handles sign-in and MFA must load the facility server's HTTPS address, because a bundled `file://`, `app://` or `tauri.localhost` origin can never match the facility's relying party ID.
 **Replaces:** PRD section 7, a PWA installed from Chrome.
@@ -383,7 +399,7 @@ A test that creates person accounts truncates `mfa_challenge, mfa_method, practi
 | Q-3 | Allowed ranges for `session.idle_lock_minutes` and `session.max_hours` | 27/10/2026 | PRD F1 |
 | Q-4 | Which desktop wrapper | 28/10/2026 | Developer's choice; WebAuthn inside its webview must be tested before relying on it |
 | Q-5 | Which WebAuthn library | 01/11/2026 | See D-016 |
-| Q-6 | Invitation table, code format and expiry | 28/10/2026 | ER-007; the code must also carry the server's address (D-032) |
+| Q-6 | Invitation table, code format and expiry | 28/10/2026 | Answered by D-050: a hash of 16 random characters, shown once with the server's address, for 7 days |
 | Q-9 | How does the app find a new server for "set up a new facility server", before any invitation exists: a typed address, or a search of the hospital network? | 01/11/2026 | Answered by D-033: a typed address, with a search of the hospital network as a fallback |
 | Q-7 | Column name for a user reference: V3 uses `user_account_id`, the planned V4 to V9 tables use `user_id` | 01/11/2026 | Pick one before V4 is written |
 | Q-8 | Is `user_account.must_change_password` still needed, now that invited staff choose their own password? | 01/11/2026 | Answered by D-023: only for an admin-forced reset |
