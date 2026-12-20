@@ -424,6 +424,22 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-007-122 | Someone with an account joins another way | An invitation to the email of an existing account | the code is sent with a new username | 409 `ACCOUNT_EXISTS`; no new account; the code is still unused | API | D-025 | AcceptInvitationTests | Passing |
 | TC-007-123 | A code sent several times at once works once | An invitation | five requests with the same code and different usernames arrive together | one 201 and four 422 `JOINING_CODE_INVALID`; one new account and one membership | API | F2, D-050 | AcceptInvitationTests | Passing |
 | TC-007-124 | Wrong fields are refused together, and nothing secret is logged | An invitation | a username with a space, a password of 9 characters and a PIN of 3 digits are sent, then a right request | 400 `VALIDATION_FAILED` listing the three fields, then 201; no code, password or PIN in the log | API | F2 | AcceptInvitationTests | Passing |
+| TC-007-133 | The longest username can sign in | A person who accepted with a username of 40 characters | they sign in | 200; the session is stored under the account's ID, because the column for the principal holds 100 characters | API | F2, usernames | AcceptInvitationTests | Passing |
+
+## Ticket ER-007, part 5: choosing a facility
+
+**Goal:** prove items 18 and 19 of `docs/pending-features.md`: a person works in one hospital at a time, can switch, and never saves into the wrong one. Sources: PRD F1 and F2, ADR-007 and D-051. No endpoint works inside a facility yet, so the tests add a small clinic endpoint of their own. **Out of scope here:** roles (ER-008) and the audit event (ER-009).
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-007-125 | A person sees the hospitals they can work in | A person with current memberships at two hospitals, and one each that is suspended, has ended, has not started, or is at a deactivated hospital | `GET /api/v1/auth/session` after sign-in | the two hospitals by name, and none chosen | API | F2, D-051 | SelectFacilityTests | Passing |
+| TC-007-126 | Choosing a hospital replaces the session ID | A finished sign-in and a membership at Isolo | `POST /api/v1/auth/select-facility` with Isolo | 200 with Isolo as the chosen hospital; a new session ID; the old one gets 401 | API | F2, D-051 | SelectFacilityTests | Passing |
+| TC-007-127 | Work happens in the chosen hospital only | Memberships at Isolo and Ikorodu, with one clinic in each | the person chooses Isolo, reads and adds a clinic, then chooses Ikorodu and reads | Isolo's clinics only, the new one in Isolo; then Ikorodu's only | API | F2, D-051 | SelectFacilityTests | Passing |
+| TC-007-128 | A hospital the person cannot work in cannot be chosen | Memberships that are suspended, ended, not started, or at a deactivated hospital; a hospital with no membership; an unknown ID | each is chosen | 404 `NOT_FOUND` each time with the same detail; none chosen | API | F2, D-051 | SelectFacilityTests | Passing |
+| TC-007-129 | A save from a tab still on another hospital is refused | A screen loaded under Isolo, after the session switched to Ikorodu | it saves with `X-Facility-Context` of Isolo, then without the header | 409 `FACILITY_CHANGED`, then 400 `FACILITY_CONTEXT_MISSING`; nothing saved | API | F2, D-051 | SelectFacilityTests | Passing |
+| TC-007-130 | Hospital work needs a chosen hospital; operator work does not | A finished sign-in with no hospital chosen | a clinic is read, then a hospital is created | 409 `FACILITY_NOT_CHOSEN`, then 201 | API | F2, D-051 | SelectFacilityTests | Passing |
+| TC-007-131 | A membership that ends stops the very next request | A person working in Isolo, also a member of Ikorodu | the Isolo membership is suspended | the next request is 403 `FACILITY_ACCESS_ENDED`; the session shows none chosen and only Ikorodu, which can be chosen | API | F2, D-051 | SelectFacilityTests | Passing |
+| TC-007-132 | Only a finished sign-in chooses a hospital | No session; then a session at `MFA_CODE` of a person with a membership | each chooses the hospital | 401 `AUTHENTICATION_REQUIRED`, then 403 `ACCESS_DENIED`; the session at `MFA_CODE` lists no hospitals | API | F2, D-051 | SelectFacilityTests | Passing |
 
 ## Traceability
 
@@ -444,6 +460,7 @@ Every PRD rule or feature a ticket touches should be proved by at least one case
 | F1, creating a hospital | Only a platform operator creates one, with a unique prefix and national code | TC-006-62 to TC-006-68 |
 | F1 step 2; D-010, D-050 | The operator invites a hospital's first facility admin with a single-use code kept only as a hash | TC-007-109 to TC-007-116 |
 | F2 step 3; D-010, D-025, D-050 | An invited person makes their own account, membership and roles with a code that works once | TC-007-117 to TC-007-124 |
+| F2, memberships and facility switch; D-051 | A person works in one facility at a time, only while the membership is current, and a stale tab cannot save into another | TC-007-125 to TC-007-132 |
 | Section 10; ADR-019 | Every error is one RFC 9457 shape with a stable code, and nothing internal leaks | TC-004B-01 to TC-004B-07 |
 | F1, installer step; D-008 | The first platform operator is created only while none exists, by the INSTALLER actor | TC-007-25, TC-007-34, TC-007-42 to TC-007-45, TC-007-59 |
 | F2, passwords and PINs; ADR-007 | Passwords of 10 or more characters and 4 to 6 digit PINs, kept only as Argon2id hashes, never logged | TC-007-26, TC-007-36 to TC-007-39, TC-007-57, TC-007-58 |
