@@ -54,12 +54,17 @@ class IdempotentWriteFilter extends OncePerRequestFilter {
 		this.resolver = resolver;
 	}
 
-	/** Nobody is signed in yet under /auth and /setup, and their answers can hold secrets that must not be stored. */
+	/**
+	 * Nobody is signed in yet under /auth and /setup or when accepting an invitation, and their answers can hold
+	 * secrets that must not be stored. A new invitation's answer holds its joining code; it replaces the one before, so
+	 * sending it twice is harmless (D-050).
+	 */
 	@Override
 	protected boolean shouldNotFilter(HttpServletRequest request) {
 		String path = request.getRequestURI().substring(request.getContextPath().length());
 		return !METHODS.contains(request.getMethod()) || !path.startsWith("/api/v1/")
-				|| path.startsWith("/api/v1/auth/") || path.startsWith("/api/v1/setup/");
+				|| path.startsWith("/api/v1/auth/") || path.startsWith("/api/v1/setup/")
+				|| path.endsWith("/invitations") || path.equals("/api/v1/invitations/accept");
 	}
 
 	@Override
