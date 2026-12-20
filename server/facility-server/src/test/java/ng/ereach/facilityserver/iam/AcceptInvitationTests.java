@@ -141,7 +141,7 @@ class AcceptInvitationTests extends PostgresIntegrationTest {
 		UUID bola = UUID.fromString(read(answer, "$.id"));
 		Map<String, Object> row = insideIsolo(() -> jdbcTemplate.queryForMap("""
 				SELECT m.status, m.department, m.valid_from::text, m.valid_to::text, r.role_code, i.accepted_by, i.accepted_at,
-				       u.mfa_required_by <= now() AS mfa_at_once,
+				       u.mfa_required_by = i.accepted_at AS mfa_at_once,
 				       ARRAY[u.created_by, m.created_by, r.created_by, i.updated_by] <@ ARRAY[u.id] AS own_author
 				FROM user_account u JOIN facility_membership m ON m.user_account_id = u.id
 				JOIN role_assignment r ON r.membership_id = m.id CROSS JOIN invitation i
