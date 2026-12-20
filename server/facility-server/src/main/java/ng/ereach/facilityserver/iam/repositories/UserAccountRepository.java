@@ -13,6 +13,9 @@ public interface UserAccountRepository extends JpaRepository<UserAccount, UserId
     /** Whether a live account already holds this username, ignoring case (D-021). */
     boolean existsByUsernameIgnoreCase(String username);
 
+    /** Whether a live account already holds this email, which is stored in lower case. */
+    boolean existsByEmail(String email);
+
     /** Every live platform operator, confirmed or not. */
     List<UserAccount> findByPlatformOperatorTrue();
 
