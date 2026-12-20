@@ -395,6 +395,19 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-006-67 | The LGA must be in the state | LGA LA-ISL in Lagos | a hospital is created in Ogun with LA-ISL, then with an LGA that does not exist | 400 `UNKNOWN_LGA` each time; no facility row | API | F1 | CreateFacilityTests | Passing |
 | TC-006-68 | Wrong fields are refused together | A signed-in operator | a blank name, type `hospital`, prefix `gh` and a registration number with no agency are sent | 400 `VALIDATION_FAILED` listing all four fields; no facility row | API | F1, section 10 | CreateFacilityTests | Passing |
 
+## Ticket ER-006, part 6: clinics
+
+**Goal:** prove item 10 of `docs/pending-features.md`: the facility admin adds the clinics of their hospital. Sources: PRD F1, D-049 and D-054. **Out of scope:** renaming a clinic or turning it off (item 11).
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-006-69 | A facility admin adds clinics, and they are listed by name | A facility admin of a hospital with no clinic | they add PAED and GOPD | 201 each, `active`, with the name trimmed; both listed by name, `nextCursor` null | API | F1, section 10, D-054 | ClinicTests | Passing |
+| TC-006-70 | Wrong clinic fields are refused together | A facility admin | a lower-case code with a blank name, then a name of 256 characters, are sent | 400 `VALIDATION_FAILED` naming the fields; no clinic | API | F1, section 10 | ClinicTests | Passing |
+| TC-006-71 | A clinic code is used once in a hospital, even at the same moment | A facility admin | five requests for GOPD are sent together, then one more | one 201 and four 409; then 409 `CLINIC_CODE_TAKEN`; one clinic | API | F1, D-054 | ClinicTests | Passing |
+| TC-006-72 | Two hospitals each have their own GOPD | Facility admins of two hospitals | each adds GOPD | 201 each; each lists only its own | API | F1, rule 1 | ClinicTests | Passing |
+| TC-006-73 | Staff list clinics, and only the facility admin adds them | A records officer at the hospital, and the operator with no hospital chosen | each lists and adds | the records officer 200 and 403 `ACCESS_DENIED`; the operator 409 `FACILITY_NOT_CHOSEN` twice | API | F3, D-049, D-054 | ClinicTests | Passing |
+| TC-006-74 | A clinic sent twice with one key is made once | A clinic already added with a key | the same request is sent again | the same answer, marked as replayed; one clinic | API | Rule 5 | ClinicTests | Passing |
+
 ## Ticket ER-007, part 3: inviting a hospital's first admin
 
 **Goal:** prove the first half of item 14 of `docs/pending-features.md`: the operator makes a joining code for a hospital's first facility admin. Sources: PRD F1 and F2, D-010, D-032 and D-050. **Out of scope here:** accepting the code (item 15), invitations by the facility admin, and the email.
@@ -502,6 +515,7 @@ Every PRD rule or feature a ticket touches should be proved by at least one case
 | F1, section 9 | Setting values are stored as JSON and read back unchanged | TC-006-61 |
 | Section 8, rule 5; ADR-010 | A write sent twice is applied once | TC-005-01 to TC-005-08 |
 | F1, creating a hospital | Only a platform operator creates one, with a unique prefix and national code | TC-006-62 to TC-006-68 |
+| F1 step 3; D-054 | The facility admin adds clinics; staff list them | TC-006-69 to TC-006-74 |
 | F1 step 2; D-010, D-050 | The operator invites a hospital's first facility admin with a single-use code kept only as a hash | TC-007-109 to TC-007-116 |
 | F2 step 3; D-010, D-025, D-050 | An invited person makes their own account, membership and roles with a code that works once | TC-007-117 to TC-007-124 |
 | F2, memberships and facility switch; D-051 | A person works in one facility at a time, only while the membership is current, and a stale tab cannot save into another | TC-007-125 to TC-007-132 |
