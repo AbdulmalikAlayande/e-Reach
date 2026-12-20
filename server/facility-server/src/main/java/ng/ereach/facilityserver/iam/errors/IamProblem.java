@@ -15,6 +15,8 @@ public enum IamProblem implements ProblemType {
 	USERNAME_TAKEN(409, "This username is not available"),
 	/** The platform operator invites only a facility's first admin (D-050). */
 	FACILITY_HAS_ADMIN(409, "This facility already has a facility admin"),
+	ALREADY_MEMBER(409, "This person already works at this facility"),
+	LICENCE_TAKEN(409, "Another account has this licence"),
 	/** Unknown, expired, replaced or used: one answer for all (D-050). */
 	JOINING_CODE_INVALID(422, "The joining code is not valid"),
 	/** Shown only to someone who holds a valid joining code (D-025). */
