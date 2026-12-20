@@ -6,6 +6,7 @@ import ng.ereach.facilityserver.iam.dtos.InviteFirstAdminRequest;
 import ng.ereach.facilityserver.iam.dtos.InviteStaffRequest;
 import ng.ereach.facilityserver.iam.dtos.UserAccountResponse;
 import ng.ereach.shared.id.FacilityId;
+import ng.ereach.shared.id.UserId;
 
 /** How people are invited to join a facility (D-010, D-050). */
 public interface InvitationService {
@@ -21,4 +22,12 @@ public interface InvitationService {
 	 * They then sign in as usual. Only a finished acceptance uses the code up.
 	 */
 	UserAccountResponse accept(AcceptInvitationRequest request);
+
+	/**
+	 * A person who has an account joins with it. The caller has checked their PIN. A membership here that is over
+	 * makes way for the new one, and none of its roles come back (D-053).
+	 *
+	 * @return whether a new role needs MFA at once and the account has none
+	 */
+	boolean joinWithAccount(String joiningCode, UserId userId);
 }
