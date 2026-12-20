@@ -8,6 +8,7 @@ import ng.ereach.facilityserver.iam.dtos.SessionResponse;
 import ng.ereach.facilityserver.iam.dtos.SignInRequest;
 import ng.ereach.facilityserver.iam.dtos.SignInResponse;
 import ng.ereach.facilityserver.iam.dtos.SignInWithMfaRequest;
+import ng.ereach.shared.id.FacilityId;
 
 /**
  * Sign-in (items 2 to 4 and 6, D-035, D-036). A session moves through the stages of {@code SignInStage}, and gets a
@@ -40,6 +41,10 @@ public interface AuthService {
 	/** Ends the session at any stage, deleting it from the server and not only the cookie (item 7). */
 	void signOut(HttpServletRequest servletRequest);
 
-	/** Who the session belongs to and how far it has got. */
+	/** Chooses the facility the session works in, or switches to it, with a new session ID (items 18 and 19, D-051). */
+	SessionResponse selectFacility(FacilityId facilityId, HttpServletRequest servletRequest,
+								   HttpServletResponse servletResponse);
+
+	/** Who the session belongs to and how far it has got, and the facilities they can work in. */
 	SessionResponse currentSession();
 }
