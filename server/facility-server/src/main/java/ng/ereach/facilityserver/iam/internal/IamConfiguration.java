@@ -53,6 +53,7 @@ class IamConfiguration {
 						.hasAnyAuthority(MFA_SETUP, SIGNED_IN)
 						.requestMatchers(HttpMethod.GET, "/api/v1/auth/session").authenticated()
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/sign-out").authenticated()
+						.requestMatchers(HttpMethod.POST, "/api/v1/auth/select-facility").hasAuthority(SIGNED_IN)
 						.requestMatchers("/api/v1/platform/**")
 						.access((authentication, _) -> platformOperatorCheck.decide(authentication.get()))
 						.anyRequest().hasAuthority(SIGNED_IN))
