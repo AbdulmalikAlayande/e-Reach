@@ -4,6 +4,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import ng.ereach.facilityserver.iam.dtos.FacilityChoice;
+import ng.ereach.facilityserver.iam.dtos.JoinFacilityRequest;
 import ng.ereach.facilityserver.iam.dtos.MfaResponse;
 import ng.ereach.facilityserver.iam.dtos.MfaVerifyRequest;
 import ng.ereach.facilityserver.iam.dtos.SessionResponse;
@@ -15,12 +16,14 @@ import ng.ereach.facilityserver.iam.entities.MfaMethod;
 import ng.ereach.facilityserver.iam.entities.UserAccount;
 import ng.ereach.facilityserver.iam.entities.enums.UserAccountKind;
 import ng.ereach.facilityserver.iam.entities.enums.UserAccountStatus;
+import ng.ereach.facilityserver.iam.errors.IamProblem;
 import ng.ereach.facilityserver.iam.errors.InvalidCredentialsException;
 import ng.ereach.facilityserver.iam.errors.InvalidMfaCodeException;
 import ng.ereach.facilityserver.iam.errors.MfaMethodNotConfirmedException;
 import ng.ereach.facilityserver.iam.repositories.MfaMethodRepository;
 import ng.ereach.facilityserver.iam.repositories.UserAccountRepository;
 import ng.ereach.facilityserver.platform.FacilityContext;
+import ng.ereach.shared.errors.CommonProblem;
 import ng.ereach.shared.errors.EReachException;
 import ng.ereach.shared.errors.RecordNotFoundException;
 import ng.ereach.shared.id.FacilityId;
@@ -36,6 +39,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
 import org.springframework.security.web.context.SecurityContextRepository;
+import org.springframework.session.FindByIndexNameSessionRepository;
+import org.springframework.session.Session;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -60,6 +65,9 @@ class AuthServiceImpl implements AuthService {
 	private final MfaMethodRepository mfaMethodRepository;
 	private final MFAService mfaService;
 	private final MembershipService membershipService;
+	private final InvitationService invitationService;
+	private final PinCheck pinCheck;
+	private final FindByIndexNameSessionRepository<? extends Session> sessions;
 	private final PasswordEncoder passwordEncoder;
 	private final SignInThrottleService throttleService;
 	private final TransactionTemplate transaction;
@@ -70,13 +78,18 @@ class AuthServiceImpl implements AuthService {
 	private final SecurityContextRepository securityContextRepository = new HttpSessionSecurityContextRepository();
 
 	AuthServiceImpl(UserAccountRepository userAccountRepository, MfaMethodRepository mfaMethodRepository,
-					MFAService mfaService, MembershipService membershipService, PasswordEncoder passwordEncoder,
+					MFAService mfaService, MembershipService membershipService,
+					InvitationService invitationService, PinCheck pinCheck,
+					FindByIndexNameSessionRepository<? extends Session> sessions, PasswordEncoder passwordEncoder,
 					SignInThrottleService throttleService,
 					TransactionTemplate transaction, JdbcTemplate jdbcTemplate, Clock clock) {
 		this.userAccountRepository = userAccountRepository;
 		this.mfaMethodRepository = mfaMethodRepository;
 		this.mfaService = mfaService;
 		this.membershipService = membershipService;
+		this.invitationService = invitationService;
+		this.pinCheck = pinCheck;
+		this.sessions = sessions;
 		this.passwordEncoder = passwordEncoder;
 		this.throttleService = throttleService;
 		this.transaction = transaction;
@@ -135,7 +148,7 @@ class AuthServiceImpl implements AuthService {
 		InetAddress clientIp = clientIp(servletRequest);
 		CodeResult result = asUser(user, () -> checkCode(user, request, clientIp));
 		if (result == CodeResult.ACCEPTED) {
-			promote(user, SignInStage.SIGNED_IN, servletRequest, servletResponse);
+			finishSignIn(user, servletRequest, servletResponse);
 			return SignInResponse.signedIn();
 		}
 		if (result == CodeResult.LAST_TRY_USED) {
@@ -190,7 +203,7 @@ class AuthServiceImpl implements AuthService {
 			throw new InvalidCredentialsException();
 		}
 		// The facility admin alert and the audit event wait for ER-009 (D-037).
-		promote(user, SignInStage.SIGNED_IN, servletRequest, servletResponse);
+		finishSignIn(user, servletRequest, servletResponse);
 		return SignInResponse.signedIn();
 	}
 
@@ -241,7 +254,7 @@ class AuthServiceImpl implements AuthService {
 		});
 		if (currentStage() == SignInStage.MFA_SETUP) {
 			transaction.executeWithoutResult(_ -> throttleService.resetFailures(user.username(), clientIp(servletRequest)));
-			promote(user, SignInStage.SIGNED_IN, servletRequest, servletResponse);
+			finishSignIn(user, servletRequest, servletResponse);
 		}
 		return confirmed;
 	}
@@ -262,6 +275,33 @@ class AuthServiceImpl implements AuthService {
 		SignedInUser inside = user.in(facilityId.uuid());
 		promote(inside, SignInStage.SIGNED_IN, servletRequest, servletResponse);
 		return describe(inside, SignInStage.SIGNED_IN);
+	}
+
+	@Override
+	public SessionResponse joinFacility(JoinFacilityRequest request, HttpServletRequest servletRequest,
+										HttpServletResponse servletResponse) {
+		SignedInUser user = currentUser();
+		UserId userId = new UserId(user.userId());
+		// Its own transaction, so a wrong PIN is counted even though the request is refused.
+		switch (asUser(user, () -> pinCheck.check(userId, request.pin()))) {
+			case WRONG -> throw new EReachException(IamProblem.INVALID_PIN, "Check the PIN you chose for this account.");
+			case SIGN_IN_AGAIN -> {
+				endSession(servletRequest);
+				throw new EReachException(CommonProblem.AUTHENTICATION_REQUIRED, "Too many wrong PINs. Sign in again.");
+			}
+			case RIGHT -> { }
+		}
+		if (!invitationService.joinWithAccount(request.joiningCode(), userId)) {
+			promote(user, SignInStage.SIGNED_IN, servletRequest, servletResponse);
+			return describe(user, SignInStage.SIGNED_IN);
+		}
+		// The new role may not be used before MFA is set up (D-028), in this session or in any other.
+		String thisSession = servletRequest.getSession().getId();
+		sessions.findByPrincipalName(userId.toString()).keySet().stream()
+				.filter(id -> !id.equals(thisSession)).forEach(sessions::deleteById);
+		SignedInUser outside = new SignedInUser(user.userId(), user.username());
+		promote(outside, SignInStage.MFA_SETUP, servletRequest, servletResponse);
+		return describe(outside, SignInStage.MFA_SETUP);
 	}
 
 	private SessionResponse describe(SignedInUser user, SignInStage stage) {
@@ -327,6 +367,14 @@ class AuthServiceImpl implements AuthService {
 				.orElseThrow();
 	}
 
+	private void finishSignIn(SignedInUser user, HttpServletRequest request, HttpServletResponse response) {
+		asUser(user, () -> {
+			pinCheck.forgetFailures(new UserId(user.userId()));
+			return null;
+		});
+		promote(user, SignInStage.SIGNED_IN, request, response);
+	}
+
 	/** Moves the session to a stage, with a new session ID: every gain in power gets one (PRD F2). */
 	void promote(SignedInUser user, SignInStage stage, HttpServletRequest request, HttpServletResponse response) {
 		UsernamePasswordAuthenticationToken authentication = UsernamePasswordAuthenticationToken.authenticated(
@@ -360,7 +408,11 @@ class AuthServiceImpl implements AuthService {
 								 @Nullable Instant mfaRequiredBy) {
 
 		SignInResponse withSession(AuthServiceImpl service, HttpServletRequest request, HttpServletResponse response) {
-			service.promote(user, stage, request, response);
+			if (stage == SignInStage.SIGNED_IN) {
+				service.finishSignIn(user, request, response);
+			} else {
+				service.promote(user, stage, request, response);
+			}
 			return new SignInResponse(stage, methods, mfaRequiredBy);
 		}
 	}
