@@ -13,6 +13,12 @@ public enum IamProblem implements ProblemType {
 	MFA_METHOD_NOT_AVAILABLE(501, "This MFA method is not available yet"),
 	/** Only where someone chooses a username; sign-in never says this (D-025). */
 	USERNAME_TAKEN(409, "This username is not available"),
+	/** The platform operator invites only a facility's first admin (D-050). */
+	FACILITY_HAS_ADMIN(409, "This facility already has a facility admin"),
+	/** Unknown, expired, replaced or used: one answer for all (D-050). */
+	JOINING_CODE_INVALID(422, "The joining code is not valid"),
+	/** Shown only to someone who holds a valid joining code (D-025). */
+	ACCOUNT_EXISTS(409, "You already have an account on this server"),
 	INVALID_CREDENTIALS(401, "Sign-in failed");
 
 	private final int status;
