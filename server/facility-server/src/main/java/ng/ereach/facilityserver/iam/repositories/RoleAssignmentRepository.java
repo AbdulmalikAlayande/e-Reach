@@ -14,6 +14,8 @@ import java.util.UUID;
 /** The live roles held under memberships. */
 public interface RoleAssignmentRepository extends JpaRepository<RoleAssignment, UUID> {
 
+	List<RoleAssignment> findByMembershipId(UUID membershipId);
+
 	/** The roles a person holds at a facility. Whether their membership is current is checked before this. */
 	@Query("""
 			SELECT r.role FROM RoleAssignment r JOIN FacilityMembership m ON m.id = r.membershipId
