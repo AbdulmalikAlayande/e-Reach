@@ -32,7 +32,7 @@ public final class OperatorSession {
 	/** Empties the database, adds the LGAs LA-ISL (Lagos) and OG-ABN (Ogun), and signs the operator in. */
 	public static OperatorSession onANewServer(MockMvc mockMvc, String databaseUrl) throws Exception {
 		JdbcTemplate owner = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "ereach_owner", "ereach_owner"));
-		owner.execute("TRUNCATE idempotency_record, sign_in_throttle, mfa_challenge, mfa_method, practitioner_profile, "
+		owner.execute("TRUNCATE idempotency_record, invitation, sign_in_throttle, mfa_challenge, mfa_method, practitioner_profile, "
 				+ "role_assignment, facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
 		owner.update("DELETE FROM user_account WHERE kind = 'person'");
 		owner.update("INSERT INTO state (code, name) VALUES ('LA', 'Lagos'), ('OG', 'Ogun')");
