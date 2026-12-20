@@ -24,7 +24,7 @@ eReach/
 └── 2023-archive/              the 2023 code, read-only
 ```
 
-Inside the facility server, each package directly under `ng.ereach.facilityserver` is a module. Classes in a module's root package are its public API; everything else goes in its `internal` package. They arrive sprint by sprint: `platform` exists (facilities, clinics, settings and the transaction hook), and `iam` has started (V3 tables, TOTP setup).
+Inside the facility server, each package directly under `ng.ereach.facilityserver` is a module. Classes in a module's root package are its public API; everything else goes in its `internal` package. They arrive sprint by sprint: `platform` exists (facilities, clinics, settings, safe retries and the transaction hook), `iam` has accounts, sign-in, invitations, memberships and facility choice, and `access` has the role check (D-052).
 
 | Module | Holds |
 | --- | --- |
