@@ -54,12 +54,7 @@ public final class OperatorSession {
 		if (!"MFA_SETUP".equals(JsonPath.read(answer.andReturn().getResponse().getContentAsString(), "$.next"))) {
 			return session;
 		}
-		String key = JsonPath.read(session.send("/api/v1/auth/mfa/setup", "{\"method\": \"totp\"}", Ids.newId().toString())
-				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.manualEntryKey");
-		String code = AuthenticatorSecretGenerator.generateCode(AuthenticatorSecretGenerator.decodeBase32(key),
-				Instant.now().getEpochSecond() / 30, Algorithm.SHA1, 6);
-		session.keepCookie(session.send("/api/v1/auth/mfa/confirm", "{\"method\": \"totp\", \"code\": \"" + code + "\"}",
-				Ids.newId().toString()).andExpect(status().isOk()));
+		session.setUpMfa();
 		return session;
 	}
 
@@ -82,6 +77,26 @@ public final class OperatorSession {
 			keepCookie(answer);
 		}
 		return answer;
+	}
+
+	/** Joins a facility with a code and a PIN, and takes the new session cookie. */
+	public ResultActions join(String joiningCode, String pin) throws Exception {
+		ResultActions answer = send("/api/v1/auth/join-facility",
+				"{\"joiningCode\": \"" + joiningCode + "\", \"pin\": \"" + pin + "\"}", null);
+		if (answer.andReturn().getResponse().getStatus() == 200) {
+			keepCookie(answer);
+		}
+		return answer;
+	}
+
+	/** Sets up an authenticator app, which finishes a sign-in that was waiting for it. */
+	public void setUpMfa() throws Exception {
+		String key = JsonPath.read(send("/api/v1/auth/mfa/setup", "{\"method\": \"totp\"}", Ids.newId().toString())
+				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.manualEntryKey");
+		String code = AuthenticatorSecretGenerator.generateCode(AuthenticatorSecretGenerator.decodeBase32(key),
+				Instant.now().getEpochSecond() / 30, Algorithm.SHA1, 6);
+		keepCookie(send("/api/v1/auth/mfa/confirm", "{\"method\": \"totp\", \"code\": \"" + code + "\"}",
+				Ids.newId().toString()).andExpect(status().isOk()));
 	}
 
 	/** Posts JSON from a screen that was loaded under this facility. */
