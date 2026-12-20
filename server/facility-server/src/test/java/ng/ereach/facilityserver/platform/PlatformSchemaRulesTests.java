@@ -304,6 +304,23 @@ class PlatformSchemaRulesTests extends PostgresIntegrationTest {
 	}
 	
 	@Test
+	@DisplayName("TC-006-62 | A deleted facility's prefix is never reused, but its national code can be")
+	void testThatADeletedFacilitysPrefixIsNeverReused() {
+		// Given Isolo General Hospital, with prefix IGH and national code NG-001, has been soft-deleted.
+		runQueryAsFacility(defaultTestFacility, () -> assertEquals(1, database.update(
+				"UPDATE facility SET deleted_at = CURRENT_TIMESTAMP WHERE id = ?", defaultTestFacility)));
+
+		// When a new facility asks for the same prefix, then it is refused.
+		DuplicateKeyException refused = assertThrows(DuplicateKeyException.class, () ->
+				insertFacility(Ids.newId(), "Ikorodu General Hospital", "secondary", "IGH", null, "LA", "LA-ALM"));
+		assertThat(refused.getMostSpecificCause().getMessage()).contains("ux_facility_prefix");
+
+		// And a new facility with its own prefix may take the deleted facility's national code (D-018).
+		assertDoesNotThrow(() ->
+				insertFacility(Ids.newId(), "Isolo General Hospital", "secondary", "ISOGH", "NG-001", "LA", "LA-ISL"));
+	}
+
+	@Test
 	@DisplayName("TC-006-21 | The national facility code is optional, but no two facilities may share one")
 	void testThatTheNationalFacilityCodeIsOptionalButCannotBeSharedByTwoFacilities() {
 		FacilityRow gbagadaGeneralHospital =
