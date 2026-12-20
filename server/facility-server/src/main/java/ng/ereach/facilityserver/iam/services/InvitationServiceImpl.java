@@ -3,16 +3,20 @@ package ng.ereach.facilityserver.iam.services;
 import ng.ereach.facilityserver.iam.dtos.AcceptInvitationRequest;
 import ng.ereach.facilityserver.iam.dtos.InvitationResponse;
 import ng.ereach.facilityserver.iam.dtos.InviteFirstAdminRequest;
+import ng.ereach.facilityserver.iam.dtos.InviteStaffRequest;
 import ng.ereach.facilityserver.iam.dtos.UserAccountResponse;
 import ng.ereach.facilityserver.iam.entities.FacilityMembership;
 import ng.ereach.facilityserver.iam.entities.Invitation;
+import ng.ereach.facilityserver.iam.entities.PractitionerProfile;
 import ng.ereach.facilityserver.iam.entities.RoleAssignment;
 import ng.ereach.facilityserver.iam.entities.UserAccount;
+import ng.ereach.facilityserver.iam.entities.enums.Cadre;
 import ng.ereach.facilityserver.iam.entities.enums.StaffRole;
 import ng.ereach.facilityserver.iam.errors.IamProblem;
 import ng.ereach.facilityserver.iam.errors.UsernameTakenException;
 import ng.ereach.facilityserver.iam.repositories.FacilityMembershipRepository;
 import ng.ereach.facilityserver.iam.repositories.InvitationRepository;
+import ng.ereach.facilityserver.iam.repositories.PractitionerProfileRepository;
 import ng.ereach.facilityserver.iam.repositories.RoleAssignmentRepository;
 import ng.ereach.facilityserver.iam.repositories.UserAccountRepository;
 import ng.ereach.facilityserver.platform.FacilityContext;
@@ -35,6 +39,7 @@ import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 
 @Service
@@ -49,6 +54,7 @@ class InvitationServiceImpl implements InvitationService {
 	private final UserAccountRepository userAccountRepository;
 	private final FacilityMembershipRepository membershipRepository;
 	private final RoleAssignmentRepository roleAssignmentRepository;
+	private final PractitionerProfileRepository practitionerProfileRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final FacilityDirectory facilityDirectory;
 	private final JoiningCodes joiningCodes;
@@ -58,13 +64,15 @@ class InvitationServiceImpl implements InvitationService {
 
 	InvitationServiceImpl(InvitationRepository invitationRepository, UserAccountRepository userAccountRepository,
 						  FacilityMembershipRepository membershipRepository,
-						  RoleAssignmentRepository roleAssignmentRepository, PasswordEncoder passwordEncoder,
+						  RoleAssignmentRepository roleAssignmentRepository,
+						  PractitionerProfileRepository practitionerProfileRepository, PasswordEncoder passwordEncoder,
 						  FacilityDirectory facilityDirectory,
 						  JoiningCodes joiningCodes, TransactionTemplate transaction, JdbcTemplate jdbcTemplate, Clock clock) {
 		this.invitationRepository = invitationRepository;
 		this.userAccountRepository = userAccountRepository;
 		this.membershipRepository = membershipRepository;
 		this.roleAssignmentRepository = roleAssignmentRepository;
+		this.practitionerProfileRepository = practitionerProfileRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.facilityDirectory = facilityDirectory;
 		this.joiningCodes = joiningCodes;
@@ -87,20 +95,77 @@ class InvitationServiceImpl implements InvitationService {
 			if (hasCurrentAdmin(facilityId)) {
 				throw new EReachException(IamProblem.FACILITY_HAS_ADMIN, "Its facility admin invites everyone else.");
 			}
-			invitationRepository.deleteAll(invitationRepository.findByFacilityIdAndAcceptedAtIsNull(facilityId));
-			// Hibernate runs deletes after inserts, so the replaced ones must go before the new one is saved.
-			invitationRepository.flush();
+			replace(invitationRepository.findByFacilityIdAndAcceptedAtIsNull(facilityId));
 
 			String secret = joiningCodes.newSecret();
 			Invitation invitation = new Invitation(facilityId, joiningCodes.hash(secret), Instant.now(clock).plus(LIFETIME),
 					List.of(StaffRole.FACILITY_ADMIN), request.fullName().trim(), request.email(), request.validFrom(), request.validTo());
 			invitation.setPhone(request.phone());
 			invitation.setDepartment(blankToNull(request.department()));
-			invitationRepository.saveAndFlush(invitation);
-			// The audit event of a new invitation waits for ER-009.
-			return new InvitationResponse(invitation.getId().toString(), facilityId.toString(), facilityName,
-					invitation.getFullName(), invitation.getEmail(), joiningCodes.codeFor(secret), invitation.getExpiresAt());
+			return saved(invitation, secret, facilityName);
 		}));
+	}
+
+	@Override
+	public InvitationResponse inviteStaff(InviteStaffRequest request) {
+		FacilityId facilityId = FacilityContext.getCurrent().facilityId();
+		String email = request.email().toLowerCase(Locale.ROOT);
+		return transaction.execute(_ -> {
+			String facilityName = facilityDirectory.findActiveName(facilityId)
+					.orElseThrow(() -> new RecordNotFoundException("This facility is no longer active."));
+			oneAtATime(facilityId);
+			UserAccount account = userAccountRepository.findByEmail(email).orElse(null);
+			if (account != null && stillBelongs(account, facilityId)) {
+				throw new EReachException(IamProblem.ALREADY_MEMBER, "Change their roles instead of inviting them again.");
+			}
+			replace(invitationRepository.findByFacilityIdAndEmailAndAcceptedAtIsNull(facilityId, email));
+
+			String secret = joiningCodes.newSecret();
+			Invitation invitation = new Invitation(facilityId, joiningCodes.hash(secret), Instant.now(clock).plus(LIFETIME),
+					request.roles().stream().distinct().map(StaffRole::fromCode).toList(), request.fullName().trim(), email,
+					request.validFrom(), request.validTo());
+			invitation.setPhone(request.phone());
+			invitation.setDepartment(blankToNull(request.department()));
+			if (request.licence() != null) {
+				addLicence(invitation, request.licence(), account);
+			}
+			return saved(invitation, secret, facilityName);
+		});
+	}
+
+	/** A suspended membership, or one that has not started, still counts: the admin changes it rather than inviting again. */
+	private boolean stillBelongs(UserAccount account, FacilityId facilityId) {
+		LocalDate today = LocalDate.now(clock.withZone(NIGERIA));
+		return membershipRepository.findByUserAccountIdAndFacilityId(account.getId(), facilityId).stream()
+				.anyMatch(membership -> !membership.isOverOn(today));
+	}
+
+	private void addLicence(Invitation invitation, InviteStaffRequest.Licence licence, @Nullable UserAccount account) {
+		Cadre cadre = Cadre.fromCode(licence.cadre());
+		String number = licence.licenceNumber().trim();
+		practitionerProfileRepository.findByLicenceBodyAndLicenceNumber(cadre.getLicenceBody(), number)
+				.filter(profile -> account == null || !profile.getUserAccountId().equals(account.getId()))
+				.ifPresent(_ -> {
+					throw licenceTaken();
+				});
+		invitation.setLicence(cadre, number, blankToNull(licence.specialty()));
+	}
+
+	private void replace(List<Invitation> unused) {
+		invitationRepository.deleteAll(unused);
+		// Hibernate runs deletes after inserts, so the replaced ones must go before the new one is saved.
+		invitationRepository.flush();
+	}
+
+	/** Saves it and shows the code, this once. The audit event of a new invitation waits for ER-009. */
+	private InvitationResponse saved(Invitation invitation, String secret, String facilityName) {
+		invitationRepository.saveAndFlush(invitation);
+		return new InvitationResponse(invitation.getId().toString(), invitation.getFacilityId().toString(), facilityName,
+				invitation.getFullName(), invitation.getEmail(), joiningCodes.codeFor(secret), invitation.getExpiresAt());
+	}
+
+	private static EReachException licenceTaken() {
+		return new EReachException(IamProblem.LICENCE_TAKEN, "Check the licence number with the person it belongs to.");
 	}
 
 	/**
@@ -127,11 +192,13 @@ class InvitationServiceImpl implements InvitationService {
 					() -> transaction.execute(_ -> join(account,
 							checked(stillOpen(invitationRepository.findLockedByCodeHash(codeHash)), request))));
 		} catch (DataIntegrityViolationException refused) {
-			if (refused.getCause() instanceof ConstraintViolationException violation
-					&& "ux_user_account_username".equals(violation.getConstraintName())) {
-				throw new UsernameTakenException(); // taken by someone else a moment ago
-			}
-			throw refused;
+			String constraint = refused.getCause() instanceof ConstraintViolationException violation
+					? violation.getConstraintName() : null;
+			throw switch (constraint) {
+				case "ux_user_account_username" -> new UsernameTakenException(); // taken by someone else a moment ago
+				case "ux_practitioner_profile_licence" -> licenceTaken(); // two invitations named the same licence
+				case null, default -> refused;
+			};
 		}
 	}
 
@@ -145,6 +212,10 @@ class InvitationServiceImpl implements InvitationService {
 				account.getId(), invitation.getDepartment(), invitation.getValidFrom(), invitation.getValidTo()));
 		for (StaffRole role : invitation.getRoles()) {
 			roleAssignmentRepository.save(new RoleAssignment(membership, role));
+		}
+		if (invitation.getCadre() != null) {
+			practitionerProfileRepository.saveAndFlush(new PractitionerProfile(account.getId(), invitation.getCadre(),
+					invitation.getLicenceNumber(), invitation.getSpecialty()));
 		}
 		invitation.accept(account.getId(), now);
 		invitationRepository.flush();
