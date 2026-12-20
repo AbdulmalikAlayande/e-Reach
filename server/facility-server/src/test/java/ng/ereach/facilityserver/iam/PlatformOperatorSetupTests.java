@@ -127,7 +127,7 @@ class PlatformOperatorSetupTests extends PostgresIntegrationTest {
 		// As the table owner: empty everything that refers to a person or a facility, then remove every
 		// person account, so only the four system actors remain (D-017, D-030).
 		JdbcTemplate owner = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "ereach_owner", "ereach_owner"));
-		owner.execute("TRUNCATE idempotency_record, sign_in_throttle, mfa_challenge, mfa_method, practitioner_profile, role_assignment, "
+		owner.execute("TRUNCATE idempotency_record, invitation, sign_in_throttle, mfa_challenge, mfa_method, practitioner_profile, role_assignment, "
 				+ "facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
 		owner.update("DELETE FROM user_account WHERE kind = 'person'");
 		session = null;
