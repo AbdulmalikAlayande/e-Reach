@@ -50,7 +50,7 @@ The corrected backoff figures and the new prefix rule are not decided here; each
 **Why:** the old order put 33 items before the first patient item, so nothing a hospital could try would exist for a long time.
 **Replaces:** D-002.
 
-### D-049 · 20/12/2026 · Clinics are added after staff invitations, by the facility admin · Decided
+### D-049 · 20/12/2026 · Clinics are added after staff invitations, by the facility admin · Built
 Step 3 of D-044 (14, 15, 17 to 19) comes before clinics (10). The facility admin then adds the clinics of the facility they are working in.
 **Why:** the facility of a request comes from the signed-in person's membership, never from the request (PRD F1). A platform operator has no membership, so letting them add clinics first would need an exception to that rule.
 **Replaces in part:** step 2 of D-044, and item 10 of `docs/pending-features.md`, which also let the operator add clinics.
@@ -175,6 +175,13 @@ The operator or a facility admin invites a person with roles, department, dates 
 **Why:** the maintainer approved the rule of three wrong PINs on 20/12/2026. The other rules were chosen while building, and are the maintainer's to change.
 **Completes:** D-010 and D-050.
 **See:** `PinCheck`, `InvitationService.joinWithAccount`, V10, TC-007-142 to TC-007-151.
+
+### D-054 · 20/12/2026 · How clinics are added and listed · Built
+- The facility admin adds a clinic with `POST /facility/clinics`: a code and a name. Every role of the facility may list them with `GET /facility/clinics`, because front-desk and clinical screens need the list.
+- A code already in use at that facility is 409 `CLINIC_CODE_TAKEN`. The database index decides, so two requests at the same moment cannot both succeed.
+- The list is sorted by name and holds every clinic, with its status. `nextCursor` is always null, because a facility has few clinics; the shape is the one of every list (PRD section 10).
+- A clinic cannot be renamed or turned off until item 11. Turning one off depends on visits, which do not exist yet. Approved by the maintainer on 20/12/2026.
+**See:** `ClinicService`, TC-006-69 to TC-006-74.
 
 ### D-011 · 28/10/2026 · The client is an installed desktop application · Decided
 The SvelteKit UI ships as an installed program with its own installer, running in a borderless window. The wrapper (Tauri, Electron or another) is the developer's choice. For WebAuthn, the window that handles sign-in and MFA must load the facility server's HTTPS address, because a bundled `file://`, `app://` or `tauri.localhost` origin can never match the facility's relying party ID.
