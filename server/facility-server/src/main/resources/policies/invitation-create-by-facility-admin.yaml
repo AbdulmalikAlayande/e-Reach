@@ -1,0 +1,7 @@
+id: invitation-create-by-facility-admin
+version: 1
+effect: allow
+actions: [invitation.create]
+resource: invitation
+when:
+  subject.roles.any: [facility_admin]
