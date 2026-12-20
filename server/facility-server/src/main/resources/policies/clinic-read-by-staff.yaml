@@ -1,0 +1,18 @@
+id: clinic-read-by-staff
+version: 1
+effect: allow
+actions: [clinic.read]
+resource: clinic
+when:
+  subject.roles.any:
+    - records_officer
+    - nurse
+    - doctor
+    - lab_scientist
+    - pharmacist
+    - cashier
+    - accounts_officer
+    - insurance_officer
+    - facility_admin
+    - medical_director
+    - data_protection_lead
