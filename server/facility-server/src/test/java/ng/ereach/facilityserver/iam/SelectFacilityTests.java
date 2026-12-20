@@ -15,31 +15,22 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
-import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.ResultActions;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
-import org.springframework.web.bind.annotation.ResponseStatus;
-import org.springframework.web.bind.annotation.RestController;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.UUID;
 
+import static org.hamcrest.Matchers.contains;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -49,39 +40,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
  */
 @SpringBootTest
 @AutoConfigureMockMvc
-@Import(SelectFacilityTests.ClinicProbe.class)
 class SelectFacilityTests extends PostgresIntegrationTest {
 
 	private static final String SESSION = "/api/v1/auth/session";
 	private static final String SELECT = "/api/v1/auth/select-facility";
-	private static final String CLINICS = "/api/v1/test/clinics";
-
-	/** A stand-in for the first endpoint that works inside a facility. It names no facility in its SQL conditions. */
-	@RestController
-	@RequestMapping(CLINICS)
-	static class ClinicProbe {
-
-		private final JdbcTemplate jdbcTemplate;
-		private final TransactionTemplate transaction;
-
-		ClinicProbe(JdbcTemplate jdbcTemplate, TransactionTemplate transaction) {
-			this.jdbcTemplate = jdbcTemplate;
-			this.transaction = transaction;
-		}
-
-		@GetMapping
-		List<String> codes() {
-			return transaction.execute(_ -> jdbcTemplate.queryForList("SELECT code FROM clinic ORDER BY code", String.class));
-		}
-
-		@PostMapping
-		@ResponseStatus(HttpStatus.CREATED)
-		Map<String, String> add(@RequestBody Map<String, String> clinic) {
-			jdbcTemplate.update("INSERT INTO clinic (id, facility_id, code, name) VALUES (?, ?, ?, ?)", Ids.newId(),
-					FacilityContext.getCurrent().facilityId().uuid(), clinic.get("code"), clinic.get("code"));
-			return clinic;
-		}
-	}
+	private static final String CLINICS = "/api/v1/facility/clinics";
 
 	@Value("${spring.datasource.url}")
 	String databaseUrl;
@@ -120,11 +83,14 @@ class SelectFacilityTests extends PostgresIntegrationTest {
 				() -> transaction.executeWithoutResult(_ -> jdbcTemplate.update(sql, values)));
 	}
 
-	/** Makes Amina a member. The days are counted from today: 0 is today, null an open end. */
+	/** Makes Amina a member and facility admin. The days are counted from today: 0 is today, null an open end. */
 	private void join(FacilityId facility, String membershipStatus, int fromDay, Integer toDay) {
 		inside(facility, "INSERT INTO facility_membership (id, facility_id, user_account_id, status, valid_from, valid_to) "
 						+ "SELECT ?, ?, ?, ?, today + ?, today + ?::int FROM (SELECT (now() AT TIME ZONE 'Africa/Lagos')::date AS today) t",
 				Ids.newId(), facility.uuid(), aminaId, membershipStatus, fromDay, toDay);
+		inside(facility, "INSERT INTO role_assignment (id, facility_id, membership_id, role_code) "
+				+ "SELECT ?, facility_id, id, 'facility_admin' FROM facility_membership WHERE facility_id = ?",
+				Ids.newId(), facility.uuid());
 	}
 
 	private void clinic(FacilityId facility, String code) {
@@ -191,13 +157,13 @@ class SelectFacilityTests extends PostgresIntegrationTest {
 
 		// When Amina works in Isolo, then they see and add only Isolo's clinics.
 		amina.choose(isolo).andExpect(status().isOk());
-		amina.read(CLINICS).andExpect(content().json("[\"GOPD\"]"));
-		amina.sendFrom(isolo, CLINICS, "{\"code\": \"PAED\"}").andExpect(status().isCreated());
-		amina.read(CLINICS).andExpect(content().json("[\"GOPD\", \"PAED\"]"));
+		amina.read(CLINICS).andExpect(jsonPath("$.items[*].code", contains("GOPD")));
+		amina.sendFrom(isolo, CLINICS, "{\"code\": \"PAED\", \"name\": \"Paediatrics\"}").andExpect(status().isCreated());
+		amina.read(CLINICS).andExpect(jsonPath("$.items[*].code", contains("GOPD", "PAED")));
 
 		// And after switching, only Ikorodu's.
 		amina.choose(ikorodu).andExpect(status().isOk());
-		amina.read(CLINICS).andExpect(jsonPath("$.length()").value(1)).andExpect(jsonPath("$[0]").value("ANC"));
+		amina.read(CLINICS).andExpect(jsonPath("$.items[*].code", contains("ANC")));
 	}
 
 	@Test
@@ -227,15 +193,15 @@ class SelectFacilityTests extends PostgresIntegrationTest {
 		amina.choose(ikorodu).andExpect(status().isOk());
 
 		// When that screen saves, and then a write names no hospital, then both are refused.
-		amina.sendFrom(isolo, CLINICS, "{\"code\": \"GOPD\"}").andExpect(status().isConflict())
+		amina.sendFrom(isolo, CLINICS, "{\"code\": \"GOPD\", \"name\": \"General Outpatient\"}").andExpect(status().isConflict())
 				.andExpect(jsonPath("$.code").value("FACILITY_CHANGED"));
-		amina.send(CLINICS, "{\"code\": \"GOPD\"}", Ids.newId().toString()).andExpect(status().isBadRequest())
+		amina.send(CLINICS, "{\"code\": \"GOPD\", \"name\": \"General Outpatient\"}", Ids.newId().toString()).andExpect(status().isBadRequest())
 				.andExpect(jsonPath("$.code").value("FACILITY_CONTEXT_MISSING"));
 
 		// And nothing was saved in either.
-		amina.read(CLINICS).andExpect(jsonPath("$.length()").value(0));
+		amina.read(CLINICS).andExpect(jsonPath("$.items.length()").value(0));
 		amina.choose(isolo).andExpect(status().isOk());
-		amina.read(CLINICS).andExpect(jsonPath("$.length()").value(0));
+		amina.read(CLINICS).andExpect(jsonPath("$.items.length()").value(0));
 	}
 
 	@Test
