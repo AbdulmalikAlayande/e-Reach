@@ -1,0 +1,7 @@
+id: clinic-create-by-facility-admin
+version: 1
+effect: allow
+actions: [clinic.create]
+resource: clinic
+when:
+  subject.roles.any: [facility_admin]
