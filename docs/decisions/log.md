@@ -36,7 +36,7 @@ Continuous backup to the second disk, with an encrypted copy sent to the central
 **Replaces in part:** D-041, which deferred backups until after the first release. The facility still controls its backups, and the platform operator is a processor for them.
 **See:** PRD F15, ADR-002, ADR-015.
 
-### D-044 · 19/12/2026 · A shorter build order, to reach the first patient sooner · Decided
+### D-044 · 19/12/2026 · A shorter build order, to reach the first patient sooner · Decided; clinics moved after invitations by D-049
 Numbers in brackets are items in `docs/pending-features.md`.
 1. Finish sign-in: fix the backoff, whose later delays cannot be reached, and add sign-out (7).
 2. Create a hospital and its clinics (9, 10), after the reusable hospital number prefix of D-018 is fixed.
@@ -49,6 +49,11 @@ Later, but before a real hospital uses e-Reach: email and passkey MFA (the authe
 The corrected backoff figures and the new prefix rule are not decided here; each gets its own entry.
 **Why:** the old order put 33 items before the first patient item, so nothing a hospital could try would exist for a long time.
 **Replaces:** D-002.
+
+### D-049 · 20/12/2026 · Clinics are added after staff invitations, by the facility admin · Decided
+Step 3 of D-044 (14, 15, 17 to 19) comes before clinics (10). The facility admin then adds the clinics of the facility they are working in.
+**Why:** the facility of a request comes from the signed-in person's membership, never from the request (PRD F1). A platform operator has no membership, so letting them add clinics first would need an exception to that rule.
+**Replaces in part:** step 2 of D-044, and item 10 of `docs/pending-features.md`, which also let the operator add clinics.
 
 ---
 
@@ -76,6 +81,20 @@ The corrected backoff figures and the new prefix rule are not decided here; each
 - Idempotency (ER-005), following the IETF Idempotency-Key draft: missing key 400, key reused with a different body 422, first request still running 409.
 **Replaces:** older notes that said 409 for a stale row version.
 **See:** `ng.ereach.shared.errors.CommonProblem`.
+
+### D-048 · 20/12/2026 · How safe retries work, and who may create a hospital for now · Built
+- `idempotency_record.facility_id` may be empty, because creating a hospital happens before one exists. Its row-level security shows a row only to the same user in the same facility, or in no facility, so nobody sees another person's stored answers.
+- The filter covers every `POST` and `PATCH` under `/api/v1` except `/auth` and `/setup`. Nobody is signed in there yet, and their answers can hold secrets that must not be stored.
+- Only a successful answer is stored. A refused request leaves nothing behind, so the same key can be sent again with a corrected body.
+- A second request with the same key waits up to 10 seconds for the first one, then answers 409 `IDEMPOTENCY_REQUEST_IN_PROGRESS` (D-005).
+- The request is compared by the SHA-256 of its method, path and body as sent, not of a canonical body. A retry sends the same bytes.
+- Each write first deletes that user's own expired rows. The nightly clean-up of everyone else's waits for the scheduled jobs of F15.
+- `/api/v1/platform/**` needs a finished sign-in and an active account with the platform operator flag, read from the database on every request. This simple check stands in for the policy engine (ER-008) until staff invitations, and then moves into it.
+- The audit event for creating a hospital waits for step 4 of D-044 (ER-009).
+- Every `@BeforeEach` that empties tables now truncates `idempotency_record` too, because it references `facility` and `user_account` (adds to D-017 and D-030).
+**Why:** the planned table needed a facility on every row, which made the first hospital impossible to create safely. The full policy engine is large, and this step needs only one yes or no.
+**Replaces in part:** ADR-010 (the canonical body and the nightly job), and the `idempotency_record` table in the schema document.
+**See:** V7, `IdempotentWriteFilter`, `PlatformOperatorCheck`, TC-005-01 to TC-005-08, TC-006-63 to TC-006-68.
 
 ---
 
