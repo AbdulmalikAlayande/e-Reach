@@ -14,6 +14,7 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.time.Instant;
 
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -63,6 +64,30 @@ public final class OperatorSession {
 			request.cookie(cookie);
 		}
 		return mockMvc.perform(request);
+	}
+
+	/** Chooses the facility to work in, and takes the new session cookie. */
+	public ResultActions choose(Object facilityId) throws Exception {
+		ResultActions answer = send("/api/v1/auth/select-facility", "{\"facilityId\": \"" + facilityId + "\"}", null);
+		if (answer.andReturn().getResponse().getStatus() == 200) {
+			keepCookie(answer);
+		}
+		return answer;
+	}
+
+	/** Posts JSON from a screen that was loaded under this facility. */
+	public ResultActions sendFrom(Object facilityId, String path, String json) throws Exception {
+		return mockMvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(json).with(csrf())
+				.header("Idempotency-Key", Ids.newId().toString())
+				.header("X-Facility-Context", facilityId.toString()).cookie(cookie));
+	}
+
+	public ResultActions read(String path) throws Exception {
+		return mockMvc.perform(get(path).cookie(cookie));
+	}
+
+	public Cookie cookie() {
+		return cookie;
 	}
 
 	private void keepCookie(ResultActions result) {
