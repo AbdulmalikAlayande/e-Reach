@@ -116,8 +116,8 @@ CREATE TABLE facility (
   row_version  bigint NOT NULL DEFAULT 0,
   deleted_at   timestamptz
 );
--- Full (not partial) unique: a prefix is never reused, even by a deleted facility.
-CREATE UNIQUE INDEX ux_facility_prefix ON facility (hospital_number_prefix) WHERE deleted_at IS NULL;
+-- Full (not partial) unique: a prefix is never reused, even after its facility is deleted (D-047, built in V6).
+CREATE UNIQUE INDEX ux_facility_prefix ON facility (hospital_number_prefix);
 -- NULLs never clash, so facilities without a national code are allowed.
 CREATE UNIQUE INDEX ux_facility_nhfr_code ON facility (nhfr_code) WHERE deleted_at IS NULL;
 CREATE TRIGGER tg_facility_audit_columns BEFORE UPDATE ON facility
