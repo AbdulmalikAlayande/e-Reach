@@ -123,9 +123,10 @@ class InviteStaffTests extends PostgresIntegrationTest {
 		// Then Ngozi is a nurse at Isolo with their licence on record, and has 30 days to set up MFA.
 		Map<String, Object> row = insideIsolo(() -> jdbcTemplate.queryForMap("""
 				SELECT m.department, r.role_code, p.cadre, p.licence_body, p.licence_number, p.specialty,
-				       u.mfa_required_by BETWEEN now() + interval '29 days' AND now() + interval '30 days' AS mfa_in_30_days
+				       u.mfa_required_by = i.accepted_at + interval '720 hours' AS mfa_in_30_days
 				FROM user_account u JOIN facility_membership m ON m.user_account_id = u.id
 				JOIN role_assignment r ON r.membership_id = m.id JOIN practitioner_profile p ON p.user_account_id = u.id
+				JOIN invitation i ON i.accepted_by = u.id
 				WHERE u.username = 'ngozi.eze'
 				"""));
 		assertEquals(Map.of("department", "Triage", "role_code", "nurse", "cadre", "nurse", "licence_body", "NMCN",
