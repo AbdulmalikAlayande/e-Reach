@@ -55,6 +55,11 @@ public class FacilityMembership extends BaseEntity {
 		return status == MembershipStatus.ACTIVE && !day.isBefore(validFrom) && (validTo == null || !day.isAfter(validTo));
 	}
 
+	/** Whether it has ended by this day. A suspended membership, or one that has not started, is not over. */
+	public boolean isOverOn(LocalDate day) {
+		return status == MembershipStatus.ENDED || (validTo != null && day.isAfter(validTo));
+	}
+
 	public UUID getId() {
 		return id;
 	}
