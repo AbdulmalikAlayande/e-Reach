@@ -5,6 +5,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.util.Base64;
 
 /**
@@ -23,7 +24,9 @@ public abstract class PostgresIntegrationTest {
 
 	static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18")
 			.withDatabaseName("ereach")
-			.withInitScript("ereach-test-roles.sql");
+			.withInitScript("ereach-test-roles.sql")
+			// A busy PC can need more than the default minute, and then every test class fails.
+			.withStartupTimeout(Duration.ofMinutes(5));
 
 	/** A fresh MFA encryption key for this test run, so no real key is ever in the repository (D-014). */
 	static final String MFA_ENCRYPTION_KEY = newMfaEncryptionKey();
