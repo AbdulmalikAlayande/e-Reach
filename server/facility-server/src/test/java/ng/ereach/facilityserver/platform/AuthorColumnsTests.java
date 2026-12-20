@@ -56,7 +56,7 @@ class AuthorColumnsTests extends PostgresIntegrationTest {
 	@BeforeEach
 	void seedDatabase() {
 		JdbcTemplate owner = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "ereach_owner", "ereach_owner"));
-		owner.execute("TRUNCATE idempotency_record, role_assignment, facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
+		owner.execute("TRUNCATE idempotency_record, invitation, role_assignment, facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
 		owner.update("INSERT INTO state (code, name) VALUES ('LA', 'Lagos')");
 		owner.update("INSERT INTO lga (code, state_code, name) VALUES ('LA-01', 'LA', 'Agege')");
 
