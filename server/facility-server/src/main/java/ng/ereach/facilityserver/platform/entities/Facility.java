@@ -59,4 +59,71 @@ public class Facility extends BaseEntity {
             id = FacilityId.newId();
         }
     }
+
+    public FacilityId getId() {
+        return id;
+    }
+
+    public String getName() {
+        return name;
+    }
+
+    public FacilityType getType() {
+        return type;
+    }
+
+    public String getState() {
+        return state;
+    }
+
+    public String getLGA() {
+        return LGA;
+    }
+
+    public String getAddress() {
+        return address;
+    }
+
+    public FacilityStatus getStatus() {
+        return status;
+    }
+
+    public String getPhoneNumber() {
+        return phoneNumber;
+    }
+
+    public String getNhfrCode() {
+        return nhfrCode;
+    }
+
+    public String getStateRegistrationNumber() {
+        return stateRegistrationNumber;
+    }
+
+    public String getStateRegistrationAgency() {
+        return stateRegistrationAgency;
+    }
+
+    public String getHospitalNumberPrefix() {
+        return hospitalNumberPrefix;
+    }
+
+    public void setAddress(String address) {
+        this.address = address;
+    }
+
+    public void setPhoneNumber(String phoneNumber) {
+        this.phoneNumber = phoneNumber;
+    }
+
+    /** The code of the Nigeria Health Facility Registry, kept as written. */
+    public void setNhfrCode(String nhfrCode) {
+        this.nhfrCode = nhfrCode;
+    }
+
+    /** The number and the agency that issued it are given together or not at all. */
+    public void setStateRegistration(String number, String agency) {
+        this.stateRegistrationNumber = number;
+        this.stateRegistrationAgency = agency;
+    }
 }
