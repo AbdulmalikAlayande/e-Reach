@@ -468,6 +468,23 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-007-140 | Two invitations with one licence make one account | Two unused invitations that name the same licence | both are accepted | 201, then 409 `LICENCE_TAKEN`; the second has no account, and their code is unused | API | D-012, D-052 | InviteStaffTests | Passing |
 | TC-007-141 | A person can hold several roles | A facility admin | they invite someone as `cashier` and `data_protection_lead`, who accepts and signs in | both roles; `MFA_SETUP` at once, because one role is elevated | API | F2, D-028 | InviteStaffTests | Passing |
 
+## Ticket ER-007, part 7: joining with an existing account
+
+**Goal:** prove item 17 of `docs/pending-features.md`: someone with an account joins another hospital on the same server. Sources: PRD F2, D-010 and D-053.
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-007-142 | A person works at a second hospital with the same account | A nurse working in Isolo, invited by Ikorodu with the same licence | they join with the code and their PIN | 200; both hospitals listed, Isolo still chosen; a new session ID, and the old one refused; one account and one profile; they can choose Ikorodu; the code does not work again | API | F2, D-010, D-053 | JoinFacilityTests | Passing |
+| TC-007-143 | The third wrong PIN ends the session | A nurse with a working code | they send a wrong PIN three times | 422 `INVALID_PIN` twice, then 401 `AUTHENTICATION_REQUIRED`; the session is gone; after signing in again the code works | API | F2, D-053 | JoinFacilityTests | Passing |
+| TC-007-144 | Wrong PINs sent together get no extra tries | A nurse signed in on two PCs | ten wrong PINs are sent together from the first; then the right PIN from the second | exactly two 422, and eight 401; the second is 401 too, until a full sign-in | API | F2, D-053 | JoinFacilityTests | Passing |
+| TC-007-145 | An invitation is for one person | A code for another person's email, and a code that does not exist | a nurse joins with each | 409 `INVITATION_FOR_SOMEONE_ELSE`, then 422 `JOINING_CODE_INVALID`; the first code still works for its owner | API | D-025, D-053 | JoinFacilityTests | Passing |
+| TC-007-146 | A role that needs MFA at once waits for it | A nurse without MFA, signed in on two PCs, invited as `facility_admin` | they join | stage `MFA_SETUP`; choosing a hospital is 403; the other session is gone; after MFA setup they can choose it | API | D-028, D-053 | JoinFacilityTests | Passing |
+| TC-007-147 | Coming back brings back no old role | A cashier whose membership at Isolo has ended, invited there again as `records_officer` | they join | one live membership with only `records_officer`; the old membership and role are kept, marked deleted | API | F2, D-053 | JoinFacilityTests | Passing |
+| TC-007-148 | A member cannot join twice | An unused invitation to a hospital where the person has since become a member | they join | 409 `ALREADY_MEMBER`; the code is unused | API | D-053 | JoinFacilityTests | Passing |
+| TC-007-149 | An account has one licence | A nurse invited with another licence number | they join | 409 `LICENCE_DIFFERS`; no membership; the code is unused | API | D-012, D-053 | JoinFacilityTests | Passing |
+| TC-007-150 | Only a finished sign-in joins | No session, and a session that still needs its MFA code | each joins | 401 `AUTHENTICATION_REQUIRED`; 403 `ACCESS_DENIED` | API | F2, D-036 | JoinFacilityTests | Passing |
+| TC-007-151 | The operator can be a hospital's first admin | The operator, with MFA, who invites themselves | they join with the same account | stage `SIGNED_IN`; they choose the hospital and invite staff there, and can still create hospitals | API | D-009, D-050, D-053 | JoinFacilityTests | Passing |
+
 ## Traceability
 
 Every PRD rule or feature a ticket touches should be proved by at least one case. A rule with no case is a gap; a case with no rule is either a missing requirement or a case that should not exist.
@@ -490,6 +507,7 @@ Every PRD rule or feature a ticket touches should be proved by at least one case
 | F2, memberships and facility switch; D-051 | A person works in one facility at a time, only while the membership is current, and a stale tab cannot save into another | TC-007-125 to TC-007-132 |
 | F3; ADR-008; D-052 | Every endpoint declares an action, and only a written policy allows it | TC-008-01 to TC-008-05, TC-007-135, TC-007-136 |
 | F2 steps 1 and 2; D-052 | A facility admin invites staff, with the licence each clinical role needs | TC-007-134 to TC-007-141 |
+| F2 step 3; D-053 | Someone with an account joins another facility with a code and their PIN | TC-007-142 to TC-007-151 |
 | Section 10; ADR-019 | Every error is one RFC 9457 shape with a stable code, and nothing internal leaks | TC-004B-01 to TC-004B-07 |
 | F1, installer step; D-008 | The first platform operator is created only while none exists, by the INSTALLER actor | TC-007-25, TC-007-34, TC-007-42 to TC-007-45, TC-007-59 |
 | F2, passwords and PINs; ADR-007 | Passwords of 10 or more characters and 4 to 6 digit PINs, kept only as Argon2id hashes, never logged | TC-007-26, TC-007-36 to TC-007-39, TC-007-57, TC-007-58 |
