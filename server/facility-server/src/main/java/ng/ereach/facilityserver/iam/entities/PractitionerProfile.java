@@ -42,6 +42,10 @@ public class PractitionerProfile extends BaseEntity {
 		this.specialty = specialty;
 	}
 
+	public boolean isLicence(String licenceBody, String licenceNumber) {
+		return this.licenceBody.equals(licenceBody) && this.licenceNumber.equals(licenceNumber);
+	}
+
 	public UserId getUserAccountId() {
 		return userAccountId;
 	}
