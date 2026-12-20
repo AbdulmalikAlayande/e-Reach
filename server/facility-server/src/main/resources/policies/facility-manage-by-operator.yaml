@@ -1,0 +1,7 @@
+id: facility-manage-by-operator
+version: 1
+effect: allow
+actions: [facility.create, facility.invite_first_admin]
+resource: facility
+when:
+  subject.roles.any: [platform_operator]
