@@ -50,6 +50,11 @@ public class FacilityMembership extends BaseEntity {
 		this.validTo = validTo;
 	}
 
+	/** Whether it grants access on this day; both dates count. */
+	public boolean isCurrentOn(LocalDate day) {
+		return status == MembershipStatus.ACTIVE && !day.isBefore(validFrom) && (validTo == null || !day.isAfter(validTo));
+	}
+
 	public UUID getId() {
 		return id;
 	}
