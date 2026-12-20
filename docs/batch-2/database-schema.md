@@ -576,7 +576,7 @@ A role is a job; a cadre is a qualification. Policies use both: only a user with
 
 ## V8: Invitations
 
-One row per invitation to join a facility (PRD F1 and F2, D-010, D-050). The SQL below is the migration file as it stands on 20/12/2026. The licence details of a clinician come in a later migration, with the invitations that facility admins send.
+One row per invitation to join a facility (PRD F1 and F2, D-010, D-050). The SQL below is the migration file as it stands on 20/12/2026. V9 adds the licence details a clinician's invitation carries (D-052). The planned "V9" further down keeps its old title; its tables get the next free numbers when they are built.
 
 ```sql
 -- V8__invitation.sql
@@ -624,6 +624,24 @@ CREATE POLICY p_invitation ON invitation
     USING (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID
         OR encode(code_hash, 'hex') = NULLIF(current_setting('app.invitation_code_hash', true), ''))
     WITH CHECK (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID);
+```
+
+```sql
+-- V9__invitation_practitioner.sql
+-- The licence details a clinician's invitation carries (PRD F2 step 2, D-052). Accepting copies them to
+-- practitioner_profile, whose own checks they repeat.
+ALTER TABLE invitation
+    ADD COLUMN cadre          TEXT,
+    ADD COLUMN licence_body   TEXT,
+    ADD COLUMN licence_number TEXT CHECK (btrim(licence_number) <> ''),
+    ADD COLUMN specialty      TEXT CHECK (btrim(specialty) <> ''),
+    ADD CONSTRAINT ck_invitation_practitioner CHECK (
+        (cadre IS NULL AND licence_body IS NULL AND licence_number IS NULL AND specialty IS NULL)
+            OR (cadre IS NOT NULL AND licence_body IS NOT NULL AND licence_number IS NOT NULL AND (
+                (cadre = 'doctor' AND licence_body = 'MDCN')
+                    OR (cadre IN ('nurse', 'midwife') AND licence_body = 'NMCN')
+                    OR (cadre IN ('pharmacist', 'pharmacy_technician') AND licence_body = 'PCN')
+                    OR (cadre IN ('medical_laboratory_scientist', 'medical_laboratory_technician') AND licence_body = 'MLSCN'))));
 ```
 
 ## V4: Audit tables
