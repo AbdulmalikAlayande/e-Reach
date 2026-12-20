@@ -35,12 +35,11 @@ class IamConfiguration {
 	 * Open without sign-in: the "set up a new facility server" path, which closes itself once the first operator is
 	 * confirmed (D-031), the CSRF token and the two ways to sign in. A session that has only given its password may
 	 * reach just the next step of its stage (D-036) or sign out; everything else needs a finished sign-in, and
-	 * /platform also the platform operator flag (D-048). A request with no
+	 * then what the endpoint's @RequiresPermission asks of the policies. A request with no
 	 * session is 401 AUTHENTICATION_REQUIRED, and one at the wrong stage 403 ACCESS_DENIED, both as RFC 9457 problems.
 	 */
 	@Bean
 	SecurityFilterChain securityFilterChain(HttpSecurity http, CsrfTokenRepository csrfTokenRepository,
-											PlatformOperatorCheck platformOperatorCheck,
 											@Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver)
 			throws Exception {
 		http.authorizeHttpRequests(requests -> requests
@@ -54,8 +53,6 @@ class IamConfiguration {
 						.requestMatchers(HttpMethod.GET, "/api/v1/auth/session").authenticated()
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/sign-out").authenticated()
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/select-facility").hasAuthority(SIGNED_IN)
-						.requestMatchers("/api/v1/platform/**")
-						.access((authentication, _) -> platformOperatorCheck.decide(authentication.get()))
 						.anyRequest().hasAuthority(SIGNED_IN))
 				.exceptionHandling(exceptions -> exceptions
 						.authenticationEntryPoint((request, response, exception) ->
