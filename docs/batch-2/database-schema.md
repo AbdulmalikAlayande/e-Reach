@@ -266,11 +266,9 @@ FROM ereach_app;
 
 Staff accounts, the four system actors, MFA methods and challenges, sign-in protection, security keys, clinician credentials, memberships and roles (PRD F2, ADR-020, ADR-021). Spring Session's own tables are in V1\_1. The SQL below is the migration file as it stands on 01/11/2026.
 
-D-009 is in the file: `user_account.is_platform_operator`, the system-secrets check that refuses it for a system account, and a `role_code` list without `'platform_operator'`. One decided change is not in the file yet (`docs/decisions/log.md`):
+D-009 is in the file: `user_account.is_platform_operator`, the system-secrets check that refuses it for a system account, and a `role_code` list without `'platform_operator'`. The invitation table of D-010 and D-050 came later, in V8 (below).
 
-- D-010: an invitation table, designed in ER-007.
-
-Notes on the file: the author columns have no foreign key, as everywhere; `sign_in_throttle` and `mfa_challenge` are written before or during sign-in and carry no author columns; `mfa_challenge` rows may be deleted. Tests that empty tables must include `idempotency_record, role_assignment, facility_membership, user_security_key` before `facility`, and never truncate `user_account`, which holds the system actors.
+Notes on the file: the author columns have no foreign key, as everywhere; `sign_in_throttle` and `mfa_challenge` are written before or during sign-in and carry no author columns; `mfa_challenge` rows may be deleted. Tests that empty tables must include `idempotency_record, invitation, role_assignment, facility_membership, user_security_key` before `facility`, and never truncate `user_account`, which holds the system actors.
 
 ```sql
 -- V3__identity_and_access_management.sql
@@ -575,6 +573,58 @@ CREATE POLICY p_role_assignment ON role_assignment
 ```
 
 A role is a job; a cadre is a qualification. Policies use both: only a user with the `lab_scientist` role **and** the `medical_laboratory_scientist` cadre may verify a result (PRD F9). Platform operators are not a facility role: being an operator is a flag on the account (D-009), so an operator holds no membership and sees no facility data.
+
+## V8: Invitations
+
+One row per invitation to join a facility (PRD F1 and F2, D-010, D-050). The SQL below is the migration file as it stands on 20/12/2026. The licence details of a clinician come in a later migration, with the invitations that facility admins send.
+
+```sql
+-- V8__invitation.sql
+-- One row per invitation to join a facility (D-010, D-050). The licence details of a clinician are added with the
+-- invitations that facility admins send.
+CREATE TABLE invitation (
+    id            UUID PRIMARY KEY,
+    facility_id   UUID NOT NULL REFERENCES facility (id),
+    code_hash     BYTEA NOT NULL CHECK (length(code_hash) = 32),   -- SHA-256 of the 16 characters, never the code
+    full_name     TEXT NOT NULL CHECK (btrim(full_name) <> ''),
+    email         TEXT NOT NULL CHECK (email = lower(email) AND email ~ '^[^@\s]+@[^@\s]+\.[^@\s]+$'),
+    phone         TEXT CHECK (phone ~ '^\+[1-9][0-9]{6,14}$'),
+    department    TEXT CHECK (btrim(department) <> ''),
+    role_codes    TEXT[] NOT NULL CHECK (cardinality(role_codes) > 0 AND role_codes <@ ARRAY[
+        'records_officer', 'nurse', 'doctor', 'lab_scientist', 'pharmacist', 'cashier',
+        'accounts_officer', 'insurance_officer', 'facility_admin', 'medical_director',
+        'data_protection_lead']::TEXT[]),
+    valid_from    DATE NOT NULL,                                   -- become the dates of the membership
+    valid_to      DATE CHECK (valid_to >= valid_from),
+    expires_at    TIMESTAMPTZ NOT NULL,
+    accepted_at   TIMESTAMPTZ,
+    accepted_by   UUID REFERENCES user_account (id),
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by    UUID NOT NULL DEFAULT NULLIF(current_setting('app.user_id', true), '')::UUID,
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_by    UUID NOT NULL DEFAULT NULLIF(current_setting('app.user_id', true), '')::UUID,
+    row_version   BIGINT NOT NULL DEFAULT 0,
+    deleted_at    TIMESTAMPTZ,                                     -- set when cancelled or replaced
+
+    CONSTRAINT ux_invitation_code UNIQUE (code_hash),
+    CONSTRAINT ck_invitation_accepted CHECK ((accepted_at IS NULL) = (accepted_by IS NULL))
+);
+
+-- One unused invitation per person and facility.
+CREATE UNIQUE INDEX ux_invitation_unused ON invitation (facility_id, email)
+    WHERE accepted_at IS NULL AND deleted_at IS NULL;
+CREATE TRIGGER tg_invitation_audit_columns BEFORE UPDATE ON invitation
+    FOR EACH ROW EXECUTE FUNCTION set_audit_columns();
+
+-- Visible inside its facility. Someone accepting is not signed in and knows no facility yet, so whoever holds the code
+-- may also read that one row, through the hash the server sets for the transaction.
+ALTER TABLE invitation ENABLE ROW LEVEL SECURITY;
+ALTER TABLE invitation FORCE ROW LEVEL SECURITY;
+CREATE POLICY p_invitation ON invitation
+    USING (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID
+        OR encode(code_hash, 'hex') = NULLIF(current_setting('app.invitation_code_hash', true), ''))
+    WITH CHECK (facility_id = NULLIF(current_setting('app.facility_id', true), '')::UUID);
+```
 
 ## V4: Audit tables
 
