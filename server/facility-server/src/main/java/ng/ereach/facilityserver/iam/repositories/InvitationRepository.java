@@ -16,6 +16,9 @@ public interface InvitationRepository extends JpaRepository<Invitation, UUID> {
 	/** Every unused invitation of a facility, expired ones included. */
 	List<Invitation> findByFacilityIdAndAcceptedAtIsNull(FacilityId facilityId);
 
+	/** The unused invitation of one person, expired or not. */
+	List<Invitation> findByFacilityIdAndEmailAndAcceptedAtIsNull(FacilityId facilityId, String email);
+
 	Optional<Invitation> findByCodeHash(byte[] codeHash);
 
 	/** Holds the invitation until the transaction ends, so one code cannot be accepted twice at once. */
