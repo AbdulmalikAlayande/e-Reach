@@ -172,6 +172,21 @@ class AcceptInvitationTests extends PostgresIntegrationTest {
 	}
 
 	@Test
+	@DisplayName("TC-007-133 | The longest username can sign in")
+	void longestUsernameCanSignIn() throws Exception {
+		// Given a person whose username has 40 characters, the most allowed.
+		String username = "bola.".repeat(8);
+		accept(invite("bola.adeyemi@isologh.ng"), username).andExpect(status().isCreated());
+
+		// When they sign in, then the session is saved, under the account's ID.
+		mockMvc.perform(post("/api/v1/auth/sign-in").contentType(MediaType.APPLICATION_JSON).with(csrf())
+						.content("{\"username\": \"" + username + "\", \"password\": \"" + PASSWORD + "\"}"))
+				.andExpect(status().isOk());
+		assertEquals(1, jdbcTemplate.queryForObject("SELECT COUNT(*) FROM spring_session s JOIN user_account u "
+				+ "ON s.principal_name = u.id::text WHERE u.username = ?", Integer.class, username).intValue());
+	}
+
+	@Test
 	@DisplayName("TC-007-119 | A code may be typed loosely")
 	void codeMayBeTypedLoosely() throws Exception {
 		// Given an invitation.
