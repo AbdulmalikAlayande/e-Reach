@@ -395,6 +395,36 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-006-67 | The LGA must be in the state | LGA LA-ISL in Lagos | a hospital is created in Ogun with LA-ISL, then with an LGA that does not exist | 400 `UNKNOWN_LGA` each time; no facility row | API | F1 | CreateFacilityTests | Passing |
 | TC-006-68 | Wrong fields are refused together | A signed-in operator | a blank name, type `hospital`, prefix `gh` and a registration number with no agency are sent | 400 `VALIDATION_FAILED` listing all four fields; no facility row | API | F1, section 10 | CreateFacilityTests | Passing |
 
+## Ticket ER-007, part 3: inviting a hospital's first admin
+
+**Goal:** prove the first half of item 14 of `docs/pending-features.md`: the operator makes a joining code for a hospital's first facility admin. Sources: PRD F1 and F2, D-010, D-032 and D-050. **Out of scope here:** accepting the code (item 15), invitations by the facility admin, and the email.
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-007-109 | The operator invites a hospital's first facility admin | A signed-in operator and a hospital | `POST /api/v1/platform/facilities/{id}/invitations` with every field | 201 with `Cache-Control: no-store`, the hospital's name, a code of the form `ereach.local/XXXX-XXXX-XXXX-XXXX` and an expiry 7 days away; the row has the role `facility_admin`, the details as sent and the operator as `created_by` | API | F1, F2, D-050 | InviteFirstAdminTests | Passing |
+| TC-007-110 | Only a platform operator uses this invitation | No session; then an operator whose flag is removed after signing in | each invites | 401 `AUTHENTICATION_REQUIRED`, then 403 `ACCESS_DENIED`; no invitation | API | F1, D-048 | InviteFirstAdminTests | Passing |
+| TC-007-111 | The hospital must exist | A signed-in operator | an invitation names a hospital that does not exist | 404 `NOT_FOUND` | API | F1 | InviteFirstAdminTests | Passing |
+| TC-007-112 | A new invitation replaces the unused one | An unused invitation of a hospital | the operator invites again with another email | 201 with a different code; only the new invitation is live | API | D-050 | InviteFirstAdminTests | Passing |
+| TC-007-113 | The operator invites only while there is no current admin | A hospital with a current facility admin | the operator invites, then invites again after that membership has ended | 409 `FACILITY_HAS_ADMIN`, then 201 | API | D-050 | InviteFirstAdminTests | Passing |
+| TC-007-114 | Wrong fields are refused together | A signed-in operator and a hospital | a blank name, an email without a domain, and an end date before the start date are sent | 400 `VALIDATION_FAILED` listing the three fields; no invitation | API | F2, section 10 | InviteFirstAdminTests | Passing |
+| TC-007-115 | The joining code is kept only as a hash | A signed-in operator and a hospital | the same invitation is sent twice with one `Idempotency-Key` | two different codes; the live row holds the SHA-256 of the second; no stored answer and no log line holds either | API | D-050 | InviteFirstAdminTests | Passing |
+| TC-007-116 | An invitation is seen only in its hospital or by its code | An invitation of hospital A | it is read in A, in B, with no context, and with no context but the hash of its code | found, not found, not found, found | Integration | Section 8, rule 1; D-050 | InviteFirstAdminTests | Passing |
+
+## Ticket ER-007, part 4: accepting an invitation
+
+**Goal:** prove item 15 of `docs/pending-features.md`: a person with a joining code makes their own account and belongs to the hospital. Sources: PRD F2, D-010, D-025, D-028 and D-050. **Out of scope here:** joining with an existing account (item 17) and choosing a facility (item 18).
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-007-117 | An invited person makes their own account | An invitation as facility admin | `POST /api/v1/invitations/accept` with the code, a username, a password and a PIN | 201 with `Cache-Control: no-store`, the name, email and phone of the invitation and no secret; one active membership with the invitation's department and dates, one role `facility_admin`, MFA needed at once; the person is the author of each row, and the invitation names them and the time | API | F2, D-010, D-028 | AcceptInvitationTests | Passing |
+| TC-007-118 | The new person signs in and must set up MFA | A person who just accepted as facility admin | they sign in with the chosen username and password | 200 with `next` `MFA_SETUP` | API | F2, D-028 | AcceptInvitationTests | Passing |
+| TC-007-119 | A code may be typed loosely | An invitation | its 16 characters are sent alone, in small letters with spaces for dashes, and O for 0 and L for 1 | 201 | API | D-050 | AcceptInvitationTests | Passing |
+| TC-007-120 | A code that cannot be used has one answer | An unknown code, a malformed one, an expired one, a replaced one and a used one | each is sent | 422 `JOINING_CODE_INVALID` each time with the same detail; no new account | API | F2, D-050 | AcceptInvitationTests | Passing |
+| TC-007-121 | A taken username does not use the code up | An invitation, and an account `amina.bello` | the code is sent with `Amina.Bello`, then with a free username | 409 `USERNAME_TAKEN` without repeating the name, then 201 | API | D-025, D-050 | AcceptInvitationTests | Passing |
+| TC-007-122 | Someone with an account joins another way | An invitation to the email of an existing account | the code is sent with a new username | 409 `ACCOUNT_EXISTS`; no new account; the code is still unused | API | D-025 | AcceptInvitationTests | Passing |
+| TC-007-123 | A code sent several times at once works once | An invitation | five requests with the same code and different usernames arrive together | one 201 and four 422 `JOINING_CODE_INVALID`; one new account and one membership | API | F2, D-050 | AcceptInvitationTests | Passing |
+| TC-007-124 | Wrong fields are refused together, and nothing secret is logged | An invitation | a username with a space, a password of 9 characters and a PIN of 3 digits are sent, then a right request | 400 `VALIDATION_FAILED` listing the three fields, then 201; no code, password or PIN in the log | API | F2 | AcceptInvitationTests | Passing |
+
 ## Traceability
 
 Every PRD rule or feature a ticket touches should be proved by at least one case. A rule with no case is a gap; a case with no rule is either a missing requirement or a case that should not exist.
@@ -412,6 +442,8 @@ Every PRD rule or feature a ticket touches should be proved by at least one case
 | F1, section 9 | Setting values are stored as JSON and read back unchanged | TC-006-61 |
 | Section 8, rule 5; ADR-010 | A write sent twice is applied once | TC-005-01 to TC-005-08 |
 | F1, creating a hospital | Only a platform operator creates one, with a unique prefix and national code | TC-006-62 to TC-006-68 |
+| F1 step 2; D-010, D-050 | The operator invites a hospital's first facility admin with a single-use code kept only as a hash | TC-007-109 to TC-007-116 |
+| F2 step 3; D-010, D-025, D-050 | An invited person makes their own account, membership and roles with a code that works once | TC-007-117 to TC-007-124 |
 | Section 10; ADR-019 | Every error is one RFC 9457 shape with a stable code, and nothing internal leaks | TC-004B-01 to TC-004B-07 |
 | F1, installer step; D-008 | The first platform operator is created only while none exists, by the INSTALLER actor | TC-007-25, TC-007-34, TC-007-42 to TC-007-45, TC-007-59 |
 | F2, passwords and PINs; ADR-007 | Passwords of 10 or more characters and 4 to 6 digit PINs, kept only as Argon2id hashes, never logged | TC-007-26, TC-007-36 to TC-007-39, TC-007-57, TC-007-58 |
