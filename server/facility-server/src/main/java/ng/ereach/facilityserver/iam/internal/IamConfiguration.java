@@ -52,7 +52,8 @@ class IamConfiguration {
 						.hasAnyAuthority(MFA_SETUP, SIGNED_IN)
 						.requestMatchers(HttpMethod.GET, "/api/v1/auth/session").authenticated()
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/sign-out").authenticated()
-						.requestMatchers(HttpMethod.POST, "/api/v1/auth/select-facility").hasAuthority(SIGNED_IN)
+						.requestMatchers(HttpMethod.POST, "/api/v1/auth/select-facility", "/api/v1/auth/join-facility")
+						.hasAuthority(SIGNED_IN)
 						.anyRequest().hasAuthority(SIGNED_IN))
 				.exceptionHandling(exceptions -> exceptions
 						.authenticationEntryPoint((request, response, exception) ->
