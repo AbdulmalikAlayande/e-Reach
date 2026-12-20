@@ -23,6 +23,9 @@ spring:
           enabled: false
 
 ereach:
+  server:
+    # How the hospital's PCs reach this server; it is part of every joining code (D-050).
+    address: ${EREACH_SERVER_ADDRESS:ereach.local}
   mfa:
     # Base64 of 32 random bytes (AES-256-GCM, D-014). Set by the installer; never committed.
     encryption-key: ${EREACH_MFA_ENCRYPTION_KEY}
