@@ -2,6 +2,7 @@ package ng.ereach.facilityserver.iam.services;
 
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import ng.ereach.facilityserver.iam.dtos.JoinFacilityRequest;
 import ng.ereach.facilityserver.iam.dtos.MfaResponse;
 import ng.ereach.facilityserver.iam.dtos.MfaVerifyRequest;
 import ng.ereach.facilityserver.iam.dtos.SessionResponse;
@@ -44,6 +45,13 @@ public interface AuthService {
 	/** Chooses the facility the session works in, or switches to it, with a new session ID (items 18 and 19, D-051). */
 	SessionResponse selectFacility(FacilityId facilityId, HttpServletRequest servletRequest,
 								   HttpServletResponse servletResponse);
+
+	/**
+	 * Joins another facility on this server with a joining code and the person's PIN (item 17, D-053). The third wrong
+	 * PIN ends the session. A new role that needs MFA sends an account without it to MFA setup.
+	 */
+	SessionResponse joinFacility(JoinFacilityRequest request, HttpServletRequest servletRequest,
+								 HttpServletResponse servletResponse);
 
 	/** Who the session belongs to and how far it has got, and the facilities they can work in. */
 	SessionResponse currentSession();
