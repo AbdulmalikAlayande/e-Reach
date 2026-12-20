@@ -129,7 +129,7 @@ The operator or a facility admin invites a person with roles, department, dates 
 **Replaces:** the one-time password shown on screen (PRD F1 step 2, F2 step 3).
 **Not yet designed:** the invitation table and endpoints (ER-007).
 
-### D-050 · 20/12/2026 · What a joining code is, who may invite, and what waits · Built, except the facility admin's invitations and joining with an existing account
+### D-050 · 20/12/2026 · What a joining code is, who may invite, and what waits · Built, except joining with an existing account
 - A joining code is the server's address, a slash and 16 random characters, such as `ereach.local/K7QF-9M2X-TR4H-W8NC`. The characters are digits and capital letters without I, L, O and U, so none is mistaken for another on paper. They hold 80 random bits. The address comes from the setting `ereach.server.address` (`EREACH_SERVER_ADDRESS`), which defaults to `ereach.local`.
 - The database keeps only the SHA-256 of the 16 characters. The code is shown once, to the person who invites.
 - A code lasts 7 days and works once. A mistake such as a taken username does not use it up.
@@ -153,6 +153,16 @@ The operator or a facility admin invites a person with roles, department, dates 
 - A request that needs a facility before one is chosen is 409 `FACILITY_NOT_CHOSEN`. Paths under `/auth`, `/setup`, `/platform` and `/invitations` never run inside a facility.
 - The session row is stored under the account's ID. Before this, Spring stored the principal as text, which for a username of more than 32 characters did not fit its 100-character column.
 **See:** `SignedInUserFilter`, `MembershipService`, `SignedInUser`, TC-007-125 to TC-007-133.
+
+### D-052 · 20/12/2026 · The role check, and what a staff invitation carries · Built
+- Each endpoint names its action with `@RequiresPermission`, and a policy in `policies/` must allow it. The check runs after the facility is known and before the safe retries, so someone who lost a role is refused before any stored answer is read. A refusal is 403 `ACCESS_DENIED`.
+- The policy vocabulary is only `subject.roles.any` for now. An unknown key, an unknown role, or a policy with no condition stops the server from starting. Purpose, care relationships and SQL conditions arrive with the first clinical reads and lists.
+- `platform_operator` is a role to the policies only outside a facility, and facility roles count only inside their own. `PlatformOperatorCheck` (D-048) is gone.
+- A test fails the build when an endpoint outside sign-in, set-up and accepting an invitation declares no action, or one that no policy allows.
+- Recording the policy set in the database, and failing the build when a policy changes without a new version, wait for ER-009, whose audit events are what refer to them.
+- The facility admin invites through `POST /facility/invitations`, with one or more roles. The clinical roles (`doctor`, `nurse`, `lab_scientist`, `pharmacist`) need a licence of the matching cadre; other roles carry none. The licensing body follows from the cadre, so nobody types it.
+- Someone whose membership here has not ended is 409 `ALREADY_MEMBER`. A licence that belongs to another account is 409 `LICENCE_TAKEN`, when inviting and again when accepting.
+**See:** V9, `access`, `CurrentSubject`, TC-008-01 to TC-008-05, TC-007-134 to TC-007-141.
 
 ### D-011 · 28/10/2026 · The client is an installed desktop application · Decided
 The SvelteKit UI ships as an installed program with its own installer, running in a borderless window. The wrapper (Tauri, Electron or another) is the developer's choice. For WebAuthn, the window that handles sign-in and MFA must load the facility server's HTTPS address, because a bundled `file://`, `app://` or `tauri.localhost` origin can never match the facility's relying party ID.
