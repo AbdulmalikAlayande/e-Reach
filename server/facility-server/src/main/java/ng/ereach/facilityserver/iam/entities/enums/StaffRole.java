@@ -25,6 +25,11 @@ public enum StaffRole {
         return code;
     }
 
+    /** Roles only a licensed clinician may hold, so they need a matching licence (PRD F2). */
+    public boolean isClinical() {
+        return this == NURSE || this == DOCTOR || this == LAB_SCIENTIST || this == PHARMACIST;
+    }
+
     /** Roles that control access or the audit trail need MFA at once; every other role has 30 days (D-028). */
     public boolean needsMfaAtOnce() {
         return this == FACILITY_ADMIN || this == DATA_PROTECTION_LEAD;
