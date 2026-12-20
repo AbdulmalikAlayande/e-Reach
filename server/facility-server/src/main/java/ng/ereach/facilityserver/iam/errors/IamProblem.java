@@ -19,6 +19,11 @@ public enum IamProblem implements ProblemType {
 	JOINING_CODE_INVALID(422, "The joining code is not valid"),
 	/** Shown only to someone who holds a valid joining code (D-025). */
 	ACCOUNT_EXISTS(409, "You already have an account on this server"),
+	// Working in one facility at a time (D-051).
+	FACILITY_CONTEXT_MISSING(400, "An X-Facility-Context header is required"),
+	FACILITY_ACCESS_ENDED(403, "You no longer have access to this facility"),
+	FACILITY_NOT_CHOSEN(409, "No facility is chosen"),
+	FACILITY_CHANGED(409, "You have switched to another facility"),
 	INVALID_CREDENTIALS(401, "Sign-in failed");
 
 	private final int status;
