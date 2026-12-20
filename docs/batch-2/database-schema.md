@@ -644,6 +644,14 @@ ALTER TABLE invitation
                     OR (cadre IN ('medical_laboratory_scientist', 'medical_laboratory_technician') AND licence_body = 'MLSCN'))));
 ```
 
+```sql
+-- V10__user_account_pin_failures.sql
+-- Wrong PINs since the last right PIN or full sign-in (PRD F2, D-053). At three, only a full sign-in helps. It is
+-- kept on the account and not in the session, so guesses sent together, or from two sessions, share one count.
+ALTER TABLE user_account
+    ADD COLUMN pin_failures INTEGER NOT NULL DEFAULT 0 CHECK (pin_failures BETWEEN 0 AND 3);
+```
+
 ## V4: Audit tables
 
 All four are insert-only (ADR-009). `occurred_at` and `actor_user_id` serve as the event's `created_at` and `created_by`. `person_id` has no foreign key on purpose: an audit row must never block, or be blocked by, the data it describes.
