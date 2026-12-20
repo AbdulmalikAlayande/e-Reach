@@ -7,6 +7,7 @@ import ng.ereach.facilityserver.iam.dtos.InviteStaffRequest;
 import ng.ereach.facilityserver.iam.dtos.UserAccountResponse;
 import ng.ereach.facilityserver.iam.entities.FacilityMembership;
 import ng.ereach.facilityserver.iam.entities.Invitation;
+import ng.ereach.facilityserver.iam.entities.MfaMethod;
 import ng.ereach.facilityserver.iam.entities.PractitionerProfile;
 import ng.ereach.facilityserver.iam.entities.RoleAssignment;
 import ng.ereach.facilityserver.iam.entities.UserAccount;
@@ -16,6 +17,7 @@ import ng.ereach.facilityserver.iam.errors.IamProblem;
 import ng.ereach.facilityserver.iam.errors.UsernameTakenException;
 import ng.ereach.facilityserver.iam.repositories.FacilityMembershipRepository;
 import ng.ereach.facilityserver.iam.repositories.InvitationRepository;
+import ng.ereach.facilityserver.iam.repositories.MfaMethodRepository;
 import ng.ereach.facilityserver.iam.repositories.PractitionerProfileRepository;
 import ng.ereach.facilityserver.iam.repositories.RoleAssignmentRepository;
 import ng.ereach.facilityserver.iam.repositories.UserAccountRepository;
@@ -24,6 +26,7 @@ import ng.ereach.facilityserver.platform.FacilityDirectory;
 import ng.ereach.shared.errors.EReachException;
 import ng.ereach.shared.errors.RecordNotFoundException;
 import ng.ereach.shared.id.FacilityId;
+import ng.ereach.shared.id.UserId;
 import org.hibernate.exception.ConstraintViolationException;
 import org.jspecify.annotations.Nullable;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -41,6 +44,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
+import java.util.function.Supplier;
 
 @Service
 class InvitationServiceImpl implements InvitationService {
@@ -55,6 +59,7 @@ class InvitationServiceImpl implements InvitationService {
 	private final FacilityMembershipRepository membershipRepository;
 	private final RoleAssignmentRepository roleAssignmentRepository;
 	private final PractitionerProfileRepository practitionerProfileRepository;
+	private final MfaMethodRepository mfaMethodRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final FacilityDirectory facilityDirectory;
 	private final JoiningCodes joiningCodes;
@@ -65,7 +70,8 @@ class InvitationServiceImpl implements InvitationService {
 	InvitationServiceImpl(InvitationRepository invitationRepository, UserAccountRepository userAccountRepository,
 						  FacilityMembershipRepository membershipRepository,
 						  RoleAssignmentRepository roleAssignmentRepository,
-						  PractitionerProfileRepository practitionerProfileRepository, PasswordEncoder passwordEncoder,
+						  PractitionerProfileRepository practitionerProfileRepository,
+						  MfaMethodRepository mfaMethodRepository, PasswordEncoder passwordEncoder,
 						  FacilityDirectory facilityDirectory,
 						  JoiningCodes joiningCodes, TransactionTemplate transaction, JdbcTemplate jdbcTemplate, Clock clock) {
 		this.invitationRepository = invitationRepository;
@@ -73,6 +79,7 @@ class InvitationServiceImpl implements InvitationService {
 		this.membershipRepository = membershipRepository;
 		this.roleAssignmentRepository = roleAssignmentRepository;
 		this.practitionerProfileRepository = practitionerProfileRepository;
+		this.mfaMethodRepository = mfaMethodRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.facilityDirectory = facilityDirectory;
 		this.joiningCodes = joiningCodes;
@@ -175,22 +182,42 @@ class InvitationServiceImpl implements InvitationService {
 	 */
 	@Override
 	public UserAccountResponse accept(AcceptInvitationRequest request) {
-		String secret = joiningCodes.secretIn(request.joiningCode());
-		if (secret == null) {
-			throw invalidCode();
-		}
-		byte[] codeHash = joiningCodes.hash(secret);
-		Invitation found = transaction.execute(_ -> {
-			revealInvitation(codeHash);
-			return stillOpen(invitationRepository.findByCodeHash(codeHash));
-		});
+		byte[] codeHash = hashOf(request.joiningCode());
+		Invitation found = openInvitation(codeHash);
 
 		UserAccount account = new UserAccount(request.username(), found.getFullName(), found.getEmail(), found.getPhone(),
 				passwordEncoder.encode(request.password()), passwordEncoder.encode(request.pin()));
+		return insideItsFacility(found, account.getId(), () -> join(account,
+				checked(stillOpen(invitationRepository.findLockedByCodeHash(codeHash)), request)));
+	}
+
+	@Override
+	public boolean joinWithAccount(String joiningCode, UserId userId) {
+		byte[] codeHash = hashOf(joiningCode);
+		Invitation found = openInvitation(codeHash);
+		return insideItsFacility(found, userId, () ->
+				joinAgain(userId, stillOpen(invitationRepository.findLockedByCodeHash(codeHash))));
+	}
+
+	private byte[] hashOf(String joiningCode) {
+		String secret = joiningCodes.secretIn(joiningCode);
+		if (secret == null) {
+			throw invalidCode();
+		}
+		return joiningCodes.hash(secret);
+	}
+
+	private Invitation openInvitation(byte[] codeHash) {
+		return transaction.execute(_ -> {
+			revealInvitation(codeHash);
+			return stillOpen(invitationRepository.findByCodeHash(codeHash));
+		});
+	}
+
+	private <T> T insideItsFacility(Invitation found, UserId author, Supplier<T> step) {
 		try {
-			return FacilityContext.callWithContext(FacilityContext.forFacility(found.getFacilityId(), account.getId()),
-					() -> transaction.execute(_ -> join(account,
-							checked(stillOpen(invitationRepository.findLockedByCodeHash(codeHash)), request))));
+			return FacilityContext.callWithContext(FacilityContext.forFacility(found.getFacilityId(), author),
+					() -> transaction.execute(_ -> step.get()));
 		} catch (DataIntegrityViolationException refused) {
 			String constraint = refused.getCause() instanceof ConstraintViolationException violation
 					? violation.getConstraintName() : null;
@@ -207,20 +234,67 @@ class InvitationServiceImpl implements InvitationService {
 		boolean atOnce = invitation.getRoles().stream().anyMatch(StaffRole::needsMfaAtOnce);
 		account.setMfaRequiredBy(atOnce ? now : now.plus(MFA_GRACE));
 		userAccountRepository.saveAndFlush(account);
+		addMembership(account, invitation, now);
+		if (invitation.getCadre() != null) {
+			addProfile(account, invitation);
+		}
+		return UserAccountResponse.fromEntity(account);
+	}
 
+	private boolean joinAgain(UserId userId, Invitation invitation) {
+		Instant now = Instant.now(clock);
+		UserAccount account = userAccountRepository.findLockedById(userId)
+				.orElseThrow(() -> new RecordNotFoundException("This account no longer exists."));
+		if (!account.getEmail().equals(invitation.getEmail())) {
+			throw new EReachException(IamProblem.INVITATION_FOR_SOMEONE_ELSE,
+					"Ask the person who invited you to use the email address of your account.");
+		}
+		if (stillBelongs(account, invitation.getFacilityId())) {
+			throw new EReachException(IamProblem.ALREADY_MEMBER, "Choose it in the facility switcher.");
+		}
+		retireOldMembership(account, invitation.getFacilityId());
+		addMembership(account, invitation, now);
+		if (invitation.getCadre() != null) {
+			practitionerProfileRepository.findByUserAccountId(userId).ifPresentOrElse(profile -> {
+				if (!profile.isLicence(invitation.getCadre().getLicenceBody(), invitation.getLicenceNumber())) {
+					throw new EReachException(IamProblem.LICENCE_DIFFERS,
+							"Ask the person who invited you to check the licence number.");
+				}
+			}, () -> addProfile(account, invitation));
+		}
+
+		boolean hasMfa = mfaMethodRepository.findByUserAccount(account).stream().anyMatch(MfaMethod::isConfirmed);
+		boolean mfaAtOnce = !hasMfa && invitation.getRoles().stream().anyMatch(StaffRole::needsMfaAtOnce);
+		if (mfaAtOnce) {
+			account.setMfaRequiredBy(now);
+		}
+		return mfaAtOnce;
+	}
+
+	/** There is one live membership per person here, so the one that is over goes, with its roles; the rows stay. */
+	private void retireOldMembership(UserAccount account, FacilityId facilityId) {
+		for (FacilityMembership over : membershipRepository.findByUserAccountIdAndFacilityId(account.getId(), facilityId)) {
+			roleAssignmentRepository.deleteAll(roleAssignmentRepository.findByMembershipId(over.getId()));
+			membershipRepository.delete(over);
+		}
+		membershipRepository.flush(); // Hibernate runs deletes after inserts
+	}
+
+	private void addProfile(UserAccount account, Invitation invitation) {
+		practitionerProfileRepository.saveAndFlush(new PractitionerProfile(account.getId(), invitation.getCadre(),
+				invitation.getLicenceNumber(), invitation.getSpecialty()));
+	}
+
+	/** Uses the invitation up for a membership with its roles. */
+	private void addMembership(UserAccount account, Invitation invitation, Instant now) {
 		FacilityMembership membership = membershipRepository.saveAndFlush(new FacilityMembership(invitation.getFacilityId(),
 				account.getId(), invitation.getDepartment(), invitation.getValidFrom(), invitation.getValidTo()));
 		for (StaffRole role : invitation.getRoles()) {
 			roleAssignmentRepository.save(new RoleAssignment(membership, role));
 		}
-		if (invitation.getCadre() != null) {
-			practitionerProfileRepository.saveAndFlush(new PractitionerProfile(account.getId(), invitation.getCadre(),
-					invitation.getLicenceNumber(), invitation.getSpecialty()));
-		}
 		invitation.accept(account.getId(), now);
 		invitationRepository.flush();
 		// The audit event of joining waits for ER-009.
-		return UserAccountResponse.fromEntity(account);
 	}
 
 	private Invitation stillOpen(Optional<Invitation> found) {
