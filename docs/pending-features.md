@@ -1,6 +1,6 @@
 # Features to build next
 
-The features still to build. **The order to build them in is decision log D-044 (19/12/2026)**, which replaced the order agreed on 31/10/2026 (D-002); the numbers below are kept because other documents refer to them. Where this list says "hardware key", read "security key used as a passkey" (D-016). Joining by invitation, the installer-created operator and the three MFA methods are described in the PRD, F1 and F2.
+The features still to build. **The order to build them in is decision log D-044 (19/12/2026), with clinics moved after staff invitations by D-049**, which replaced the order agreed on 31/10/2026 (D-002); the numbers below are kept because other documents refer to them. Where this list says "hardware key", read "security key used as a passkey" (D-016). Joining by invitation, the installer-created operator and the three MFA methods are described in the PRD, F1 and F2.
 
 This starts where the code stops: the facility tables and the tenancy hook exist, and nothing a person can use exists yet. D-044 says which items can wait.
 
@@ -18,7 +18,7 @@ This starts where the code stops: the facility tables and the tenancy hook exist
 **Setting up a hospital**
 
 9. The operator creates a hospital's record: its name, type, state, LGA, registry codes, address, phone and the prefix used in its hospital numbers.
-10. The operator or the facility admin adds the hospital's clinics, such as GOPD or Paediatrics, each with a short code.
+10. The facility admin adds the hospital's clinics, such as GOPD or Paediatrics, each with a short code.
 11. The facility admin turns off a clinic that is no longer used. The system refuses while the clinic still has patients in it.
 12. The facility admin changes the hospital's settings, such as whether lab tests must be paid for first or how many idle minutes lock the screen. Every change is recorded with its old and new value.
 13. The operator deactivates a hospital, which stops anyone signing in there while keeping all its data.
