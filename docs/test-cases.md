@@ -367,6 +367,34 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-007-106 | Signing out on one PC leaves another PC signed in | The same user signed in on two PCs | the first PC signs out | `/auth/session` is 401 on the first and 200 on the second | API | F2, item 7 | SignInMfaTests | Passing (19/12/2026) |
 | TC-007-107 | An unusable account costs the same password check as a real one | A username nobody has, a system account and a suspended account | each signs in, with the password alone and with the password and a code | 401 `INVALID_CREDENTIALS` each time, after exactly one password hash check, so the response time does not reveal which accounts exist | API | F2, D-025 | SignInMfaTests | Passing (19/12/2026) |
 
+## Ticket ER-005: safe retries
+
+**Goal:** a write sent twice is applied once. Sources: PRD section 8, rule 5, ADR-010, D-005 and D-048. The requests create a hospital, the first endpoint behind the filter, as a signed-in platform operator.
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-005-01 | A retried write returns the first answer | A hospital created with a key | the same request is sent again with the same key | 201 with the same `id`, and `Idempotent-Replayed: true`; one facility row | API | Rule 5, ADR-010 | IdempotentWriteTests | Passing |
+| TC-005-02 | A write needs a key | A signed-in operator | a hospital is created with no key, then with a key that is not a UUID | 400 `IDEMPOTENCY_KEY_MISSING` each time; no facility row | API | Rule 5, D-005 | IdempotentWriteTests | Passing |
+| TC-005-03 | A key belongs to one request | A hospital created with a key | a different body is sent with the same key | 422 `IDEMPOTENCY_KEY_REUSED`; still one facility row | API | Rule 5, D-005 | IdempotentWriteTests | Passing |
+| TC-005-04 | A refused request is not remembered | A request refused with 400 `VALIDATION_FAILED` | the corrected body is sent with the same key | 201 | API | ADR-010, D-048 | IdempotentWriteTests | Passing |
+| TC-005-05 | Copies sent together are applied once | A signed-in operator | ten copies of one request are sent at the same moment | All ten are 201 with the same `id`; one facility row | API | Rule 5, ADR-010 | IdempotentWriteTests | Passing |
+| TC-005-06 | A copy does not wait for ever | Another transaction holds the same key and has not finished | the request is sent, with the wait set to one second | 409 `IDEMPOTENCY_REQUEST_IN_PROGRESS`; no facility row | API | D-005, D-048 | IdempotentWriteTests | Passing |
+| TC-005-07 | Stored answers are private to the user and the facility | A stored answer of the operator, with no facility | it is read as another user, as the same user inside a facility, and with no context | No row each time; the operator with no facility sees one | Integration | Rule 1, D-048 | IdempotentWriteTests | Passing |
+| TC-005-08 | An expired key can be used again | A hospital created with a key whose row has expired | a different hospital is created with the same key | 201; two facility rows and one stored answer | API | ADR-010, D-048 | IdempotentWriteTests | Passing |
+
+## Ticket ER-006, part 5: creating a hospital
+
+**Goal:** prove item 9 of `docs/pending-features.md`: a platform operator creates a hospital, and nobody else can. Sources: PRD F1, D-018, D-047 and D-048. **Out of scope here:** the audit event (ER-009), clinics (item 10) and deactivation (item 13).
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-006-63 | A platform operator creates a hospital | A signed-in operator | `POST /api/v1/platform/facilities` with every field | 201 with the fields as sent, `status` `active` and a UUIDv7 `id`; the row's `created_by` is the operator | API | F1, rule 19 | CreateFacilityTests | Passing |
+| TC-006-64 | The optional details may be left out or blank | A signed-in operator | a hospital is created without a national code, and with a blank address and phone | 201; the four columns are NULL | API | F1 | CreateFacilityTests | Passing |
+| TC-006-65 | Only a platform operator creates hospitals | No session; then an operator whose flag is removed after signing in | each tries to create a hospital | 401 `AUTHENTICATION_REQUIRED`, then 403 `ACCESS_DENIED` in the same session; no facility row | API | F1, D-048 | CreateFacilityTests | Passing |
+| TC-006-66 | A taken prefix or national code has its own answer | A hospital with prefix IGH and code NG-001 | another is created with IGH, then one with NG-001 | 409 `HOSPITAL_PREFIX_TAKEN`, then 409 `FACILITY_CODE_TAKEN` | API | F1, D-018, D-047 | CreateFacilityTests | Passing |
+| TC-006-67 | The LGA must be in the state | LGA LA-ISL in Lagos | a hospital is created in Ogun with LA-ISL, then with an LGA that does not exist | 400 `UNKNOWN_LGA` each time; no facility row | API | F1 | CreateFacilityTests | Passing |
+| TC-006-68 | Wrong fields are refused together | A signed-in operator | a blank name, type `hospital`, prefix `gh` and a registration number with no agency are sent | 400 `VALIDATION_FAILED` listing all four fields; no facility row | API | F1, section 10 | CreateFacilityTests | Passing |
+
 ## Traceability
 
 Every PRD rule or feature a ticket touches should be proved by at least one case. A rule with no case is a gap; a case with no rule is either a missing requirement or a case that should not exist.
@@ -382,6 +410,8 @@ Every PRD rule or feature a ticket touches should be proved by at least one case
 | F1, Batch 2 V2 | The facility, clinic, setting and reference tables enforce their own rules | TC-006-14 to TC-006-28 |
 | Section 8, rule 19; ADR-018 | Every write has a named author, filled in by the database | TC-006-56 to TC-006-60 |
 | F1, section 9 | Setting values are stored as JSON and read back unchanged | TC-006-61 |
+| Section 8, rule 5; ADR-010 | A write sent twice is applied once | TC-005-01 to TC-005-08 |
+| F1, creating a hospital | Only a platform operator creates one, with a unique prefix and national code | TC-006-62 to TC-006-68 |
 | Section 10; ADR-019 | Every error is one RFC 9457 shape with a stable code, and nothing internal leaks | TC-004B-01 to TC-004B-07 |
 | F1, installer step; D-008 | The first platform operator is created only while none exists, by the INSTALLER actor | TC-007-25, TC-007-34, TC-007-42 to TC-007-45, TC-007-59 |
 | F2, passwords and PINs; ADR-007 | Passwords of 10 or more characters and 4 to 6 digit PINs, kept only as Argon2id hashes, never logged | TC-007-26, TC-007-36 to TC-007-39, TC-007-57, TC-007-58 |
