@@ -21,6 +21,10 @@ public enum IamProblem implements ProblemType {
 	JOINING_CODE_INVALID(422, "The joining code is not valid"),
 	/** Shown only to someone who holds a valid joining code (D-025). */
 	ACCOUNT_EXISTS(409, "You already have an account on this server"),
+	/** Shown only to someone who holds a valid joining code (D-053). */
+	INVITATION_FOR_SOMEONE_ELSE(409, "This invitation is for another email address"),
+	LICENCE_DIFFERS(409, "The invitation names another licence than your account has"),
+	INVALID_PIN(422, "The PIN is not valid"),
 	// Working in one facility at a time (D-051).
 	FACILITY_CONTEXT_MISSING(400, "An X-Facility-Context header is required"),
 	FACILITY_ACCESS_ENDED(403, "You no longer have access to this facility"),
