@@ -145,6 +145,15 @@ The operator or a facility admin invites a person with roles, department, dates 
 **Replaces in part:** D-010, which let the operator invite anyone, and the plan in D-048 to build the whole policy engine at this step. This answers Q-6.
 **See:** V8, `InvitationService`, `JoiningCodes`, TC-007-109 to TC-007-124.
 
+### D-051 · 20/12/2026 · How a person chooses the facility they work in · Built
+- `GET /auth/session` lists the facilities a person can work in now and names the chosen one. `POST /auth/select-facility` chooses or switches, and replaces the session ID. The client also calls it for a person with only one facility.
+- A facility can be chosen while the membership is active, today in Nigeria is within its dates, and the facility is active. Anything else is 404 `NOT_FOUND`, so the answer never shows which facilities exist.
+- The same check runs on every request inside a facility, so a membership that ends stops the very next one, with 403 `FACILITY_ACCESS_ENDED`.
+- Every write inside a facility sends `X-Facility-Context` with the facility its screen was loaded under. Another facility is 409 `FACILITY_CHANGED`; a missing header is 400 `FACILITY_CONTEXT_MISSING`.
+- A request that needs a facility before one is chosen is 409 `FACILITY_NOT_CHOSEN`. Paths under `/auth`, `/setup`, `/platform` and `/invitations` never run inside a facility.
+- The session row is stored under the account's ID. Before this, Spring stored the principal as text, which for a username of more than 32 characters did not fit its 100-character column.
+**See:** `SignedInUserFilter`, `MembershipService`, `SignedInUser`, TC-007-125 to TC-007-133.
+
 ### D-011 · 28/10/2026 · The client is an installed desktop application · Decided
 The SvelteKit UI ships as an installed program with its own installer, running in a borderless window. The wrapper (Tauri, Electron or another) is the developer's choice. For WebAuthn, the window that handles sign-in and MFA must load the facility server's HTTPS address, because a bundled `file://`, `app://` or `tauri.localhost` origin can never match the facility's relying party ID.
 **Replaces:** PRD section 7, a PWA installed from Chrome.
