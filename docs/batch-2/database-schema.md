@@ -270,7 +270,7 @@ D-009 is in the file: `user_account.is_platform_operator`, the system-secrets ch
 
 - D-010: an invitation table, designed in ER-007.
 
-Notes on the file: the author columns have no foreign key, as everywhere; `sign_in_throttle` and `mfa_challenge` are written before or during sign-in and carry no author columns; `mfa_challenge` rows may be deleted. Tests that empty tables must include `role_assignment, facility_membership, user_security_key` before `facility`, and never truncate `user_account`, which holds the system actors.
+Notes on the file: the author columns have no foreign key, as everywhere; `sign_in_throttle` and `mfa_challenge` are written before or during sign-in and carry no author columns; `mfa_challenge` rows may be deleted. Tests that empty tables must include `idempotency_record, role_assignment, facility_membership, user_security_key` before `facility`, and never truncate `user_account`, which holds the system actors.
 
 ```sql
 -- V3__identity_and_access_management.sql
@@ -1796,7 +1796,7 @@ CREATE INDEX ix_outbox_entry_due ON outbox_entry (facility_id, next_attempt_at);
 -- Transport (ADR-010).
 CREATE TABLE idempotency_record (
   id               uuid PRIMARY KEY,
-  facility_id      uuid NOT NULL REFERENCES facility (id),
+  facility_id      uuid REFERENCES facility (id),           -- empty before a facility is chosen (D-048)
   user_id          uuid NOT NULL REFERENCES user_account (id),
   idempotency_key  uuid NOT NULL,
   operation        text NOT NULL,
@@ -1805,7 +1805,7 @@ CREATE TABLE idempotency_record (
   response_body    jsonb,
   expires_at       timestamptz NOT NULL,
   created_at       timestamptz NOT NULL DEFAULT now(),
-  CONSTRAINT ux_idempotency_record_key UNIQUE (facility_id, user_id, idempotency_key)
+  CONSTRAINT ux_idempotency_record_key UNIQUE NULLS NOT DISTINCT (facility_id, user_id, idempotency_key)
 );
 CREATE INDEX ix_idempotency_record_expiry ON idempotency_record (expires_at);
 ```
