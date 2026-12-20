@@ -46,7 +46,8 @@ class IamConfiguration {
 		http.authorizeHttpRequests(requests -> requests
 						.requestMatchers("/api/v1/setup/**").permitAll()
 						.requestMatchers(HttpMethod.GET, "/api/v1/auth/csrf").permitAll()
-						.requestMatchers(HttpMethod.POST, "/api/v1/auth/sign-in", "/api/v1/auth/sign-in/mfa").permitAll()
+						.requestMatchers(HttpMethod.POST, "/api/v1/auth/sign-in", "/api/v1/auth/sign-in/mfa",
+								"/api/v1/invitations/accept").permitAll()
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/mfa").hasAuthority(MFA_CODE)
 						.requestMatchers(HttpMethod.POST, "/api/v1/auth/mfa/setup", "/api/v1/auth/mfa/confirm")
 						.hasAnyAuthority(MFA_SETUP, SIGNED_IN)
