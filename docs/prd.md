@@ -22,6 +22,7 @@ e-Reach MVP runs the outpatient department of a Nigerian general hospital, from 
 | 1.12 | 11/11/2026 | Data governance, pending counsel review: care and sharing for care need no consent, the patient may restrict sharing, and `cross_facility_sharing` becomes a restriction (D-038); retention follows configurable schedules per record category (D-039); a facility connects to the hub only with signed authority (D-040); who controls which data (D-041); F5, the assumptions table and section 16 updated |
 | 1.13 | 19/12/2026 | The MVP comes first: the hub redesign is out of current scope, and its data governance waits with it (D-042); off-site backups confirmed in the first release, F15 unchanged (D-043); a shorter build order inside Sprint 1 (D-044); F2: the sign-in backoff resets after 15 minutes without a failure, and from the fifth failure each wait is 240 seconds (D-045); F1: a hospital number prefix is never reused (D-047) |
 | 1.14 | 20/12/2026 | Section 8, rule 5 is built for every `POST` and `PATCH` except sign-in and set-up: only successful answers are stored, and a repeat waits up to 10 seconds (D-048); F1: `POST /platform/facilities` is built, open to platform operators only, with its audit event to follow in ER-009 |
+| 1.15 | 20/12/2026 | F1 and F2: what a joining code is, its 7 days, and the operator inviting only a facility's first facility admin (D-050); `POST /platform/facilities/{id}/invitations` and `POST /invitations/accept` are built; invitations are outside the safe retries of rule 5, and the email waits |
 | 1.10 | 10/11/2026 | F2 records the built password sign-in backoff: five username/IP failures with 15, 30, 60, 120 and 240 second delays, a generic sixth rejection, reset on success, and no account lock (D-035) |
 | 1.8 | 01/11/2026 | Item 1 decisions (decision log D-021 to D-030): usernames stored as typed and unique ignoring case; every person has an email; no temporary passwords; the installer step is a first-run screen behind a one-time setup code and finishes only when the operator's MFA is confirmed; it offers all three MFA methods; every staff role needs MFA, elevated roles at once; what account screens may reveal; QR codes drawn with ZXing |
 | 1.7 | 01/11/2026 | From ER-004b and the ER-007 design (decision log D-003 to D-017): `shared` may use Spring and holds the error module and the base entity; RFC 9457 details in section 10 (type URIs, `instance`, `about:blank`, 412 and 428); the client is an installed desktop app, not a PWA; the first platform operator is created by the installer and being an operator is a flag on the account; staff join by invitation instead of a one-time password shown on screen; MFA methods are an authenticator app, an email code or a facility-issued passkey; section 9 adds `mfa_method` and `mfa_challenge`; open questions updated |
@@ -445,12 +446,12 @@ Before any facility exists, the installer creates the first platform operator (d
 **What the user does**
 
 1. The platform operator creates a facility: name, type (`phc`, `clinic`, `secondary`, `tertiary`), state, LGA, national facility code from the Nigeria Health Facility Registry, state registration number and the agency that issued it (for example HEFAMAA in Lagos), optional address and phone number, hospital number prefix (for example `GH`).
-2. The operator invites the facility's first `facility_admin` (F2, invitations).
+2. The operator invites the facility's first `facility_admin` (F2, invitations). They can invite again only while the facility has no current facility admin (D-050).
 3. The administrator accepts the invitation, sets a password, PIN and MFA, and configures clinics (for example GOPD, Medical Outpatient, Surgical Outpatient, Paediatrics, ANC) and facility settings.
 
 **Rules**
 
-- The facility for a request comes from the session's active membership, never from the request.
+- The facility for a request comes from the session's active membership, never from the request. The one exception is the platform operator's invitation of a first facility admin, because an operator has no membership (D-050).
 - Database tables are owned by a migration role. The application connects as a separate role that does not own the tables, and every facility-scoped table has `ENABLE ROW LEVEL SECURITY` and `FORCE ROW LEVEL SECURITY`, so even a mistake cannot bypass RLS.
 - Each request transaction begins with `set_config('app.facility_id', …, true)` and `set_config('app.user_id', …, true)` (section 8, rule 1). If the facility setting is missing, RLS returns no rows.
 - Platform reference tables (ICD-10, drug catalogue, lab test catalogue, payers, plans, benefit rules, consent types) have no `facility_id` and are read-only to the application role.
@@ -477,7 +478,7 @@ Before any facility exists, the installer creates the first platform operator (d
 - [ ] A deactivated facility refuses all sign-ins, and its data stays intact.
 - [ ] Creating a facility writes an audit event.
 
-**Endpoints:** `POST /setup/platform-operator`, `POST /setup/platform-operator/mfa` and `POST /setup/platform-operator/mfa/confirm` (setting up a new server, only while it has no confirmed operator; D-029, D-031), `POST /platform/facilities` (platform\_operator), `GET /facility` (current facility), `PUT /facility/settings/{key}` (facility\_admin), `POST /facility/clinics`, `GET /facility/clinics`.
+**Endpoints:** `POST /setup/platform-operator`, `POST /setup/platform-operator/mfa` and `POST /setup/platform-operator/mfa/confirm` (setting up a new server, only while it has no confirmed operator; D-029, D-031), `POST /platform/facilities` and `POST /platform/facilities/{id}/invitations` (platform\_operator), `GET /facility` (current facility), `PUT /facility/settings/{key}` (facility\_admin), `POST /facility/clinics`, `GET /facility/clinics`.
 
 **Tables:** `facility`, `facility_setting`, `clinic`.
 
@@ -489,7 +490,7 @@ Before any facility exists, the installer creates the first platform operator (d
 
 1. The facility administrator (or, for a facility's first administrator, the platform operator) invites a person: full name, email, optional phone, department, start date, optional end date and one or more roles (decision log D-010).
 2. For clinicians, the invitation also carries the practitioner profile: cadre, licensing body (MDCN, NMCN, PCN, MLSCN), licence number and, optionally, specialty.
-3. The invitation is a single-use, expiring joining code, also sent by email when the internet is up; the email's link opens the installed app. The code and the link carry the facility server's address, so accepting the invitation also connects the app to that server (D-032). The invited person enters the code, chooses a username and a password, and sets a 4 to 6 digit unlock PIN. Someone who already has an account on this server joins from the facility switcher instead, with the code and their PIN.
+3. The invitation is a single-use joining code that lasts 7 days, such as `ereach.local/K7QF-9M2X-TR4H-W8NC` (D-050), also sent by email when the internet is up; the email's link opens the installed app. The code and the link carry the facility server's address, so accepting the invitation also connects the app to that server (D-032). The invited person enters the code, chooses a username and a password, and sets a 4 to 6 digit unlock PIN. Someone who already has an account on this server joins from the facility switcher instead, with the code and their PIN.
 4. A user with memberships at several facilities picks one after sign-in and can switch later without signing out.
 5. After 10 idle minutes the screen locks. The same user unlocks with the PIN; anyone else must sign in fully, which ends the first user's session.
 
@@ -524,9 +525,9 @@ Before any facility exists, the installer creates the first platform operator (d
 - [ ] The session ID changes at sign-in, PIN unlock, facility switch and step-up, and the old ID is refused.
 - [ ] A system account cannot sign in.
 
-**Endpoints:** `GET /auth/csrf`, `POST /auth/sign-in`, `POST /auth/sign-in/mfa`, `POST /auth/mfa`, `POST /auth/mfa/setup`, `POST /auth/mfa/confirm`, `GET /auth/session` (D-036), `POST /auth/select-facility`, `POST /auth/unlock`, `POST /auth/sign-out`, `POST /users`, `GET /users?query=`, `POST /users/{id}/memberships`, `POST /memberships/{id}/roles`, `DELETE /memberships/{id}/roles/{roleCode}`, `PUT /users/{id}/practitioner-profile`. Invitation and MFA-method endpoints are designed in ER-007 and replace `POST /users` as the way staff are added.
+**Endpoints:** `GET /auth/csrf`, `POST /auth/sign-in`, `POST /auth/sign-in/mfa`, `POST /auth/mfa`, `POST /auth/mfa/setup`, `POST /auth/mfa/confirm`, `GET /auth/session` (D-036), `POST /auth/select-facility`, `POST /auth/unlock`, `POST /auth/sign-out`, `POST /invitations/accept` (with a joining code, D-050), `POST /users`, `GET /users?query=`, `POST /users/{id}/memberships`, `POST /memberships/{id}/roles`, `DELETE /memberships/{id}/roles/{roleCode}`, `PUT /users/{id}/practitioner-profile`. Invitation and MFA-method endpoints are designed in ER-007 and replace `POST /users` as the way staff are added.
 
-**Tables:** `user_account`, `mfa_method`, `mfa_challenge`, `practitioner_profile`, `facility_membership`, `role_assignment`, sign\_in\_throttle, user\_security\_key, an invitation table still to be designed (ER-007), and Spring Session's spring\_session and spring\_session\_attributes (created by migration V1\_1 from the library's own schema file).
+**Tables:** `user_account`, `mfa_method`, `mfa_challenge`, `practitioner_profile`, `facility_membership`, `role_assignment`, sign\_in\_throttle, user\_security\_key, `invitation`, and Spring Session's spring\_session and spring\_session\_attributes (created by migration V1\_1 from the library's own schema file).
 
 ### F3. Access control
 
