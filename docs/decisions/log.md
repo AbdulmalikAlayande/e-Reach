@@ -129,7 +129,7 @@ The operator or a facility admin invites a person with roles, department, dates 
 **Replaces:** the one-time password shown on screen (PRD F1 step 2, F2 step 3).
 **Not yet designed:** the invitation table and endpoints (ER-007).
 
-### D-050 · 20/12/2026 · What a joining code is, who may invite, and what waits · Built, except joining with an existing account
+### D-050 · 20/12/2026 · What a joining code is, who may invite, and what waits · Built
 - A joining code is the server's address, a slash and 16 random characters, such as `ereach.local/K7QF-9M2X-TR4H-W8NC`. The characters are digits and capital letters without I, L, O and U, so none is mistaken for another on paper. They hold 80 random bits. The address comes from the setting `ereach.server.address` (`EREACH_SERVER_ADDRESS`), which defaults to `ereach.local`.
 - The database keeps only the SHA-256 of the 16 characters. The code is shown once, to the person who invites.
 - A code lasts 7 days and works once. A mistake such as a taken username does not use it up.
@@ -163,6 +163,18 @@ The operator or a facility admin invites a person with roles, department, dates 
 - The facility admin invites through `POST /facility/invitations`, with one or more roles. The clinical roles (`doctor`, `nurse`, `lab_scientist`, `pharmacist`) need a licence of the matching cadre; other roles carry none. The licensing body follows from the cadre, so nobody types it.
 - Someone whose membership here has not ended is 409 `ALREADY_MEMBER`. A licence that belongs to another account is 409 `LICENCE_TAKEN`, when inviting and again when accepting.
 **See:** V9, `access`, `CurrentSubject`, TC-008-01 to TC-008-05, TC-007-134 to TC-007-141.
+
+### D-053 · 20/12/2026 · How someone with an account joins another facility · Built
+- `POST /auth/join-facility` takes the joining code and the person's PIN, from a finished sign-in. It answers like `GET /auth/session`, with a new session ID. The facility chosen before stays chosen.
+- The third wrong PIN ends the session and only a full sign-in gives the tries back. The count is on the account (`pin_failures`, V10), not in the session, so guesses sent together or from two sessions share it. The lock screen will use the same count. A wrong PIN is 422 `INVALID_PIN`.
+- The PIN is checked before the code. The account's email must be the one that was invited; otherwise 409 `INVITATION_FOR_SOMEONE_ELSE`, so a code that is found cannot give its roles to a colleague's account. The inviter can invite the right address instead.
+- If a new role needs MFA at once and the account has none, the session goes back to the `MFA_SETUP` stage and the person's other sessions end.
+- A membership here that is over is marked deleted with its roles, and a new one is made, so no old role comes back. Someone who still belongs is 409 `ALREADY_MEMBER`, suspended or not.
+- An account has one licence. An invitation that names another one is 409 `LICENCE_DIFFERS`.
+- The request is outside the safe retries, like the rest of `/auth`. If an answer is lost, the client asks for the session again and sees the new facility.
+**Why:** the maintainer approved the rule of three wrong PINs on 20/12/2026. The other rules were chosen while building, and are the maintainer's to change.
+**Completes:** D-010 and D-050.
+**See:** `PinCheck`, `InvitationService.joinWithAccount`, V10, TC-007-142 to TC-007-151.
 
 ### D-011 · 28/10/2026 · The client is an installed desktop application · Decided
 The SvelteKit UI ships as an installed program with its own installer, running in a borderless window. The wrapper (Tauri, Electron or another) is the developer's choice. For WebAuthn, the window that handles sign-in and MFA must load the facility server's HTTPS address, because a bundled `file://`, `app://` or `tauri.localhost` origin can never match the facility's relying party ID.
