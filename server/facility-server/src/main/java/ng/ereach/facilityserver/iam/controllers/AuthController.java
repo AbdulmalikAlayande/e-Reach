@@ -7,11 +7,13 @@ import ng.ereach.facilityserver.iam.dtos.MfaConfirmRequest;
 import ng.ereach.facilityserver.iam.dtos.MfaResponse;
 import ng.ereach.facilityserver.iam.dtos.MfaSetupRequest;
 import ng.ereach.facilityserver.iam.dtos.MfaVerifyRequest;
+import ng.ereach.facilityserver.iam.dtos.SelectFacilityRequest;
 import ng.ereach.facilityserver.iam.dtos.SessionResponse;
 import ng.ereach.facilityserver.iam.dtos.SignInRequest;
 import ng.ereach.facilityserver.iam.dtos.SignInResponse;
 import ng.ereach.facilityserver.iam.dtos.SignInWithMfaRequest;
 import ng.ereach.facilityserver.iam.services.AuthService;
+import ng.ereach.shared.id.FacilityId;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.web.csrf.CsrfToken;
@@ -78,6 +80,13 @@ class AuthController {
 										   HttpServletRequest servletRequest, HttpServletResponse servletResponse) {
 		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
 				.body(authService.confirmMfaSetup(request.method(), request.code(), servletRequest, servletResponse));
+	}
+
+	@PostMapping("/select-facility")
+	ResponseEntity<SessionResponse> selectFacility(@Valid @RequestBody SelectFacilityRequest request,
+												   HttpServletRequest servletRequest, HttpServletResponse servletResponse) {
+		return ResponseEntity.ok().cacheControl(CacheControl.noStore())
+				.body(authService.selectFacility(new FacilityId(request.facilityId()), servletRequest, servletResponse));
 	}
 
 	@PostMapping("/sign-out")
