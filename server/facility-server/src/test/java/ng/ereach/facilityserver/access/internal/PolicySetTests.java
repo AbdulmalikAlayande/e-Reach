@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -88,7 +89,9 @@ class PolicySetTests {
 		Map<String, Set<String>> expected = Map.of(
 				"facility.create", Set.of("platform_operator"),
 				"facility.invite_first_admin", Set.of("platform_operator"),
-				"invitation.create", Set.of("facility_admin"));
+				"invitation.create", Set.of("facility_admin"),
+				"clinic.create", Set.of("facility_admin"),
+				"clinic.read", ROLES.stream().filter(role -> !role.equals("platform_operator")).collect(Collectors.toSet()));
 
 		// When every role asks for every action, then exactly those may.
 		expected.forEach((action, allowed) -> {
