@@ -51,6 +51,9 @@ public class UserAccount extends BaseEntity {
     /** Argon2id, made by the PasswordEncoder bean; never the PIN itself (ADR-007). */
     private String pinHash;
 
+    /** Wrong PINs since the last right PIN or full sign-in; see PinCheck. */
+    private int pinFailures = 0;
+
     private Instant mfaRequiredBy;
 
     @Column(name = "is_platform_operator", nullable = false)
@@ -123,6 +126,18 @@ public class UserAccount extends BaseEntity {
 
     public String getPasswordHash() {
         return passwordHash;
+    }
+
+    public String getPinHash() {
+        return pinHash;
+    }
+
+    public int getPinFailures() {
+        return pinFailures;
+    }
+
+    public void setPinFailures(int pinFailures) {
+        this.pinFailures = pinFailures;
     }
 
     public boolean isPlatformOperator() {
