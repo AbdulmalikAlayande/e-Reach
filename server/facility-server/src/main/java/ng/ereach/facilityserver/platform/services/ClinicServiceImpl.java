@@ -1,5 +1,7 @@
 package ng.ereach.facilityserver.platform.services;
 
+import ng.ereach.facilityserver.audit.AuditEvent;
+import ng.ereach.facilityserver.audit.AuditWriter;
 import ng.ereach.facilityserver.platform.FacilityContext;
 import ng.ereach.facilityserver.platform.dtos.ClinicListResponse;
 import ng.ereach.facilityserver.platform.dtos.ClinicResponse;
@@ -18,9 +20,11 @@ import org.springframework.transaction.annotation.Transactional;
 class ClinicServiceImpl implements ClinicService {
 
 	private final ClinicRepository clinicRepository;
+	private final AuditWriter auditWriter;
 
-	ClinicServiceImpl(ClinicRepository clinicRepository) {
+	ClinicServiceImpl(ClinicRepository clinicRepository, AuditWriter auditWriter) {
 		this.clinicRepository = clinicRepository;
+		this.auditWriter = auditWriter;
 	}
 
 	@Override
@@ -28,9 +32,10 @@ class ClinicServiceImpl implements ClinicService {
 	public ClinicResponse createClinic(CreateClinicRequest request) {
 		Clinic clinic = new Clinic(FacilityContext.getCurrent().facilityId(), request.code(), request.name().trim(),
 				ClinicStatus.ACTIVE);
-		// The audit event of a new clinic waits for ER-009.
 		try {
-			return ClinicResponse.fromEntity(clinicRepository.saveAndFlush(clinic));
+			clinicRepository.saveAndFlush(clinic);
+			auditWriter.record(AuditEvent.done("clinic.create", "clinic", clinic.getId().uuid()));
+			return ClinicResponse.fromEntity(clinic);
 		} catch (DataIntegrityViolationException refused) {
 			// The database decides, so two requests at the same moment cannot both get the code.
 			if (refused.getCause() instanceof ConstraintViolationException violation
