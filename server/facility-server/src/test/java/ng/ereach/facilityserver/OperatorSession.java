@@ -23,6 +23,7 @@ public final class OperatorSession {
 
 	private final MockMvc mockMvc;
 	private Cookie cookie;
+	private String authenticatorKey;
 
 	private OperatorSession(MockMvc mockMvc) {
 		this.mockMvc = mockMvc;
@@ -31,7 +32,7 @@ public final class OperatorSession {
 	/** Empties the database, adds the LGAs LA-ISL (Lagos) and OG-ABN (Ogun), and signs the operator in. */
 	public static OperatorSession onANewServer(MockMvc mockMvc, String databaseUrl) throws Exception {
 		JdbcTemplate owner = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "ereach_owner", "ereach_owner"));
-		owner.execute("TRUNCATE idempotency_record, invitation, sign_in_throttle, mfa_challenge, mfa_method, practitioner_profile, "
+		owner.execute("TRUNCATE audit_event, idempotency_record, invitation, sign_in_throttle, mfa_challenge, mfa_method, practitioner_profile, "
 				+ "role_assignment, facility_membership, user_security_key, facility_setting, clinic, facility, lga, state");
 		owner.update("DELETE FROM user_account WHERE kind = 'person'");
 		owner.update("INSERT INTO state (code, name) VALUES ('LA', 'Lagos'), ('OG', 'Ogun')");
@@ -91,12 +92,20 @@ public final class OperatorSession {
 
 	/** Sets up an authenticator app, which finishes a sign-in that was waiting for it. */
 	public void setUpMfa() throws Exception {
-		String key = JsonPath.read(send("/api/v1/auth/mfa/setup", "{\"method\": \"totp\"}", Ids.newId().toString())
+		authenticatorKey = JsonPath.read(send("/api/v1/auth/mfa/setup", "{\"method\": \"totp\"}", Ids.newId().toString())
 				.andExpect(status().isOk()).andReturn().getResponse().getContentAsString(), "$.manualEntryKey");
-		String code = AuthenticatorSecretGenerator.generateCode(AuthenticatorSecretGenerator.decodeBase32(key),
-				Instant.now().getEpochSecond() / 30, Algorithm.SHA1, 6);
-		keepCookie(send("/api/v1/auth/mfa/confirm", "{\"method\": \"totp\", \"code\": \"" + code + "\"}",
+		keepCookie(send("/api/v1/auth/mfa/confirm", "{\"method\": \"totp\", \"code\": \"" + code(0) + "\"}",
 				Ids.newId().toString()).andExpect(status().isOk()));
+	}
+
+	/** The app's next code, which is accepted even just after the current one was used. */
+	public String nextCode() {
+		return code(1);
+	}
+
+	private String code(int stepsAhead) {
+		return AuthenticatorSecretGenerator.generateCode(AuthenticatorSecretGenerator.decodeBase32(authenticatorKey),
+				Instant.now().getEpochSecond() / 30 + stepsAhead, Algorithm.SHA1, 6);
 	}
 
 	/** Posts JSON from a screen that was loaded under this facility. */
