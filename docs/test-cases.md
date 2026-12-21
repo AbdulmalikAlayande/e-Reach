@@ -288,7 +288,7 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-007-40 | Name, username and email are checked before saving | A new server | the step runs with a blank name, with username `amina bello`, with no email, and with email `amina` | Each 400 `VALIDATION_FAILED` naming `fullName`, `username`, `email` and `email`; no account saved, and never a 500 from a database check | API | F2, D-022, PRD section 10 | PlatformOperatorSetupTests | Passing (01/11/2026) |
 | TC-007-41 | A taken username has its own answer, without the value | A new server | the step runs with username `System.Installer` | 409 `USERNAME_TAKEN` with the detail "That username is not available. Choose another.", and the username nowhere in the answer (A4, A5) | API | D-021, D-025 | PlatformOperatorSetupTests | Passing (01/11/2026) |
 | TC-007-42 | No second operator once the first is confirmed | A confirmed operator | the step runs again with another username and email | 404; still exactly one operator | API | F1 acceptance criterion 1, D-008, D-029 | PlatformOperatorSetupTests | Passing (01/11/2026) |
-| TC-007-43 | System accounts do not count as operators | A new server with its four system actors | the step runs | 201 | API | D-008, D-009 | PlatformOperatorSetupTests | Passing (01/11/2026) |
+| TC-007-43 | System accounts do not count as operators | A new server with its five system actors (four until D-055) | the step runs | 201 | API | D-008, D-009 | PlatformOperatorSetupTests | Passing (01/11/2026) |
 | TC-007-44 | Two runs at once leave one operator | A new server | two threads run the step at the same moment, with different usernames and emails | Both answer 201 or one answers 409; afterwards exactly one live operator account exists (A3) | API | D-008, D-024 | PlatformOperatorSetupTests | Passing (01/11/2026) |
 | TC-007-45 | An abandoned run can be done again | The step ran, but MFA was never confirmed | the step runs again, with the same username and email | 201; the first account is soft-deleted (`deleted_at` set), the second is the only live operator (A3) | API | D-024 | PlatformOperatorSetupTests | Passing (01/11/2026) |
 | TC-007-46 | Authenticator setup answers with a QR code and a key, nothing else (version 2, 10/11/2026, under D-036; version 1 called `/api/v1/setup/platform-operator/mfa` without a session) | The operator has been created and has signed in with the password | `POST /api/v1/auth/mfa/setup` with method `totp` in that session | 200; method `totp`, status `PENDING_CONFIRMATION`, `qrCodeImage` starting `data:image/png;base64,`, `manualEntryKey` of 32 Base32 characters; no `codeSentTo`, `codeExpiresAt` or `passkeyOptions` | API | D-014, D-026, D-036 | PlatformOperatorSetupTests | Passing (10/11/2026) |
@@ -498,6 +498,27 @@ API tests: each case sends HTTP requests to the setup endpoints and checks the a
 | TC-007-150 | Only a finished sign-in joins | No session, and a session that still needs its MFA code | each joins | 401 `AUTHENTICATION_REQUIRED`; 403 `ACCESS_DENIED` | API | F2, D-036 | JoinFacilityTests | Passing |
 | TC-007-151 | The operator can be a hospital's first admin | The operator, with MFA, who invites themselves | they join with the same account | stage `SIGNED_IN`; they choose the hospital and invite staff there, and can still create hospitals | API | D-009, D-050, D-053 | JoinFacilityTests | Passing |
 
+## Ticket ER-009, part 1: audit events
+
+**Goal:** prove item 30 of `docs/pending-features.md`: the system records every sign-in, change and refusal. Sources: PRD F4, ADR-009 and D-055.
+
+| ID | Checks | Given | When | Then | Level | Traces to | Class | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| TC-009-01 | No endpoint that writes is forgotten | Every writing endpoint of the server, with the event it should leave | each is used once | every one leaves its event; a new writing endpoint with no event listed fails the test | API | F4, D-055 | AuditEventTests | Passing |
+| TC-009-02 | The events of one sign-in can be joined | An admin who signed in and chose a hospital | they add a clinic | both events and the sign-in carry one ID, which is not the session ID | API | F4, D-055 | AuditEventTests | Passing |
+| TC-009-03 | An event says who, where, what and why | An admin at their hospital | they add a clinic | the event holds the person, their role, the clinic, the policy and its stored version, and the PC address | API | F4, ADR-008 | AuditEventTests | Passing |
+| TC-009-04 | A failed sign-in names the account only when there is one | An account, and a username nobody has | each is tried with a wrong password | two events by `SIGN_IN`; only the first names an account | API | F2, D-055 | AuditEventTests | Passing |
+| TC-009-05 | A stopped sign-in is recorded | An admin with an authenticator app | somebody types the password and stops at the code | one `session.password_accepted` event and no sign-in event | API | D-055 | AuditEventTests | Passing |
+| TC-009-06 | Every refusal leaves one event | A nurse at one hospital | they choose another hospital, add a clinic, and come back after their membership ended | one event for each, with the reason | API | F4, D-051, D-052 | AuditEventTests | Passing |
+| TC-009-07 | A change that fails leaves no event | A clinic GOPD | GOPD is added again, and a transaction that wrote an event rolls back | one event, from the first clinic | API | F4 | AuditEventTests | Passing |
+| TC-009-08 | A repeat leaves no second event | A hospital created with a key | the same request is sent again | the number of events is unchanged | API | D-048, D-055 | AuditEventTests | Passing |
+| TC-009-09 | Events cannot be changed | The application's database user | it updates or deletes an event, or the stored policies | the database refuses with a permission error | Database | F4, ADR-009 | AuditEventTests | Passing |
+| TC-009-10 | Hospitals are kept apart | A clinic added at Isolo | Ikorodu looks for the event, and writes one for Isolo or in another person's name | nothing found; both writes refused | Database | F4, D-055 | AuditEventTests | Passing |
+| TC-009-11 | Nothing secret or typed reaches the trail | A nurse with a code for a second hospital | a wrong PIN, a wrong phone code, and a password typed as the username | each leaves an event, and no password, PIN, code, email, name or typed username is in any | API | F4, D-055 | AuditEventTests | Passing |
+| TC-009-12 | A policy cannot change under the same version | The agreed list in `policies.lock` | the same list is made from the policies | they are equal | Unit | F3, D-052 | PolicyVersionTests | Passing |
+| TC-009-13 | The version follows the content | One policy | its line endings change, and then its content | the same version, then a new one | Unit | ADR-008, D-055 | PolicyVersionTests | Passing |
+| TC-009-14 | An upgrade signs nobody out | A signed-in person as the release before stored them | this release reads them | the same person, without a sign-in ID | Unit | D-055 | SignedInUserTests | Passing |
+
 ## Traceability
 
 Every PRD rule or feature a ticket touches should be proved by at least one case. A rule with no case is a gap; a case with no rule is either a missing requirement or a case that should not exist.
@@ -522,6 +543,8 @@ Every PRD rule or feature a ticket touches should be proved by at least one case
 | F3; ADR-008; D-052 | Every endpoint declares an action, and only a written policy allows it | TC-008-01 to TC-008-05, TC-007-135, TC-007-136 |
 | F2 steps 1 and 2; D-052 | A facility admin invites staff, with the licence each clinical role needs | TC-007-134 to TC-007-141 |
 | F2 step 3; D-053 | Someone with an account joins another facility with a code and their PIN | TC-007-142 to TC-007-151 |
+| F4; ADR-009; D-055 | Every change, refusal and sign-in leaves one event that cannot be changed and holds no secret | TC-009-01 to TC-009-11, TC-009-14 |
+| F3; ADR-008; D-055 | A policy cannot change without a new version | TC-009-12, TC-009-13 |
 | Section 10; ADR-019 | Every error is one RFC 9457 shape with a stable code, and nothing internal leaks | TC-004B-01 to TC-004B-07 |
 | F1, installer step; D-008 | The first platform operator is created only while none exists, by the INSTALLER actor | TC-007-25, TC-007-34, TC-007-42 to TC-007-45, TC-007-59 |
 | F2, passwords and PINs; ADR-007 | Passwords of 10 or more characters and 4 to 6 digit PINs, kept only as Argon2id hashes, never logged | TC-007-26, TC-007-36 to TC-007-39, TC-007-57, TC-007-58 |
