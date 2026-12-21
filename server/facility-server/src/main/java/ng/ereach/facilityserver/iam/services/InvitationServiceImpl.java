@@ -1,5 +1,8 @@
 package ng.ereach.facilityserver.iam.services;
 
+import ng.ereach.facilityserver.audit.AuditDetail;
+import ng.ereach.facilityserver.audit.AuditEvent;
+import ng.ereach.facilityserver.audit.AuditWriter;
 import ng.ereach.facilityserver.iam.dtos.AcceptInvitationRequest;
 import ng.ereach.facilityserver.iam.dtos.InvitationResponse;
 import ng.ereach.facilityserver.iam.dtos.InviteFirstAdminRequest;
@@ -63,6 +66,7 @@ class InvitationServiceImpl implements InvitationService {
 	private final PasswordEncoder passwordEncoder;
 	private final FacilityDirectory facilityDirectory;
 	private final JoiningCodes joiningCodes;
+	private final AuditWriter auditWriter;
 	private final TransactionTemplate transaction;
 	private final JdbcTemplate jdbcTemplate;
 	private final Clock clock;
@@ -73,7 +77,8 @@ class InvitationServiceImpl implements InvitationService {
 						  PractitionerProfileRepository practitionerProfileRepository,
 						  MfaMethodRepository mfaMethodRepository, PasswordEncoder passwordEncoder,
 						  FacilityDirectory facilityDirectory,
-						  JoiningCodes joiningCodes, TransactionTemplate transaction, JdbcTemplate jdbcTemplate, Clock clock) {
+						  JoiningCodes joiningCodes, AuditWriter auditWriter,
+						  TransactionTemplate transaction, JdbcTemplate jdbcTemplate, Clock clock) {
 		this.invitationRepository = invitationRepository;
 		this.userAccountRepository = userAccountRepository;
 		this.membershipRepository = membershipRepository;
@@ -83,6 +88,7 @@ class InvitationServiceImpl implements InvitationService {
 		this.passwordEncoder = passwordEncoder;
 		this.facilityDirectory = facilityDirectory;
 		this.joiningCodes = joiningCodes;
+		this.auditWriter = auditWriter;
 		this.transaction = transaction;
 		this.jdbcTemplate = jdbcTemplate;
 		this.clock = clock;
@@ -109,7 +115,7 @@ class InvitationServiceImpl implements InvitationService {
 					List.of(StaffRole.FACILITY_ADMIN), request.fullName().trim(), request.email(), request.validFrom(), request.validTo());
 			invitation.setPhone(request.phone());
 			invitation.setDepartment(blankToNull(request.department()));
-			return saved(invitation, secret, facilityName);
+			return saved(invitation, secret, facilityName, "facility.invite_first_admin");
 		}));
 	}
 
@@ -136,7 +142,7 @@ class InvitationServiceImpl implements InvitationService {
 			if (request.licence() != null) {
 				addLicence(invitation, request.licence(), account);
 			}
-			return saved(invitation, secret, facilityName);
+			return saved(invitation, secret, facilityName, "invitation.create");
 		});
 	}
 
@@ -164,11 +170,17 @@ class InvitationServiceImpl implements InvitationService {
 		invitationRepository.flush();
 	}
 
-	/** Saves it and shows the code, this once. The audit event of a new invitation waits for ER-009. */
-	private InvitationResponse saved(Invitation invitation, String secret, String facilityName) {
+	/** Saves it and shows the code, this once. */
+	private InvitationResponse saved(Invitation invitation, String secret, String facilityName, String action) {
 		invitationRepository.saveAndFlush(invitation);
+		auditWriter.record(event(action, invitation));
 		return new InvitationResponse(invitation.getId().toString(), invitation.getFacilityId().toString(), facilityName,
 				invitation.getFullName(), invitation.getEmail(), joiningCodes.codeFor(secret), invitation.getExpiresAt());
+	}
+
+	private static AuditEvent event(String action, Invitation invitation) {
+		return AuditEvent.done(action, "invitation", invitation.getId())
+				.with(AuditDetail.ROLE_CODES, invitation.getRoles().stream().map(StaffRole::getCode).toList());
 	}
 
 	private static EReachException licenceTaken() {
@@ -294,7 +306,7 @@ class InvitationServiceImpl implements InvitationService {
 		}
 		invitation.accept(account.getId(), now);
 		invitationRepository.flush();
-		// The audit event of joining waits for ER-009.
+		auditWriter.record(event("invitation.accept", invitation));
 	}
 
 	private Invitation stillOpen(Optional<Invitation> found) {
