@@ -255,7 +255,7 @@ Accepted means build it. Provisional means build it with the default described, 
 
 ## ADR-009. A tamper-evident audit trail sealed in blocks
 
-**Status:** Accepted; the allowlist is provisional (answers B2-11).
+**Status:** Accepted; the allowlist is provisional (answers B2-11). Events are built, with a reason code and the MFA method added to the allowlist, and events outside a facility allowed (D-055). Sealing is not built, and how to seal events with no facility is still open.
 
 **Context.** Root access to a hospital server means any table can be edited. The audit trail cannot be made immutable there, but any change to it can be made detectable.
 
@@ -506,7 +506,7 @@ Accepted means build it. Provisional means build it with the default described, 
 
 - `created_by` and `updated_by` are `NOT NULL` and default to `NULLIF(current_setting('app.user_id', true), '')::uuid`; `created_at` and `updated_at` are `NOT NULL DEFAULT now()`. An insert therefore sets the updated pair equal to the created pair.
 - A `set_audit_columns` trigger runs before every update on editable tables: it copies `created_at` and `created_by` back from the old row and sets `updated_at` and `updated_by` from the transaction.
-- Work no person does runs under `FacilityContext` with a system actor's ID: installer, reference data, audit sealer, outbox sender. Their UUIDs are fixed constants in `SystemActors` in `shared`, and V3 inserts them as `user_account` rows of kind `system`, which can never sign in. Migrations, which run with no context, give the author columns explicitly.
+- Work no person does runs under `FacilityContext` with a system actor's ID: installer, reference data, audit sealer, outbox sender, and sign-in since D-055. Their UUIDs are fixed constants in `SystemActors` in `shared`, and V3 and V11 insert them as `user_account` rows of kind `system`, which can never sign in. Migrations, which run with no context, give the author columns explicitly.
 - The base entity maps the four columns with Hibernate's `@Generated`, so Hibernate leaves them out of its INSERT and UPDATE statements and reads back what the database set.
 - `audit_event.actor_user_id` is `NOT NULL` too.
 
