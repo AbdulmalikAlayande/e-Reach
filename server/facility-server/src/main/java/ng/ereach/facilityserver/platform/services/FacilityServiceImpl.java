@@ -1,5 +1,7 @@
 package ng.ereach.facilityserver.platform.services;
 
+import ng.ereach.facilityserver.audit.AuditEvent;
+import ng.ereach.facilityserver.audit.AuditWriter;
 import ng.ereach.facilityserver.platform.dtos.CreateFacilityRequest;
 import ng.ereach.facilityserver.platform.dtos.FacilityResponse;
 import ng.ereach.facilityserver.platform.entities.Facility;
@@ -16,9 +18,11 @@ import org.springframework.transaction.annotation.Transactional;
 class FacilityServiceImpl implements FacilityService {
 
 	private final FacilityRepository facilityRepository;
+	private final AuditWriter auditWriter;
 
-	FacilityServiceImpl(FacilityRepository facilityRepository) {
+	FacilityServiceImpl(FacilityRepository facilityRepository, AuditWriter auditWriter) {
 		this.facilityRepository = facilityRepository;
+		this.auditWriter = auditWriter;
 	}
 
 	@Override
@@ -31,9 +35,10 @@ class FacilityServiceImpl implements FacilityService {
 				blankToNull(request.stateRegistrationAgency()));
 		facility.setAddress(blankToNull(request.address()));
 		facility.setPhoneNumber(blankToNull(request.phoneNumber()));
-		// The audit event of a new facility waits for ER-009 (D-048).
 		try {
-			return FacilityResponse.fromEntity(facilityRepository.saveAndFlush(facility));
+			facilityRepository.saveAndFlush(facility);
+			auditWriter.record(AuditEvent.done("facility.create", "facility", facility.getId().uuid()));
+			return FacilityResponse.fromEntity(facility);
 		} catch (DataIntegrityViolationException refused) {
 			throw problemFor(refused);
 		}
