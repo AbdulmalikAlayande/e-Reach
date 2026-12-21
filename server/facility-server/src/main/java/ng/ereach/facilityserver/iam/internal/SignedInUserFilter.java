@@ -4,6 +4,9 @@ import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import ng.ereach.facilityserver.audit.AuditEvent;
+import ng.ereach.facilityserver.audit.AuditWriter;
+import ng.ereach.facilityserver.audit.RequestAudit;
 import ng.ereach.facilityserver.iam.dtos.SignInStage;
 import ng.ereach.facilityserver.iam.errors.IamProblem;
 import ng.ereach.facilityserver.iam.services.MembershipService;
@@ -40,11 +43,13 @@ class SignedInUserFilter extends OncePerRequestFilter {
 	private static final Set<String> READS = Set.of("GET", "HEAD", "OPTIONS");
 
 	private final MembershipService membershipService;
+	private final AuditWriter auditWriter;
 	private final HandlerExceptionResolver resolver;
 
-	SignedInUserFilter(MembershipService membershipService,
+	SignedInUserFilter(MembershipService membershipService, AuditWriter auditWriter,
 					   @Qualifier("handlerExceptionResolver") HandlerExceptionResolver resolver) {
 		this.membershipService = membershipService;
+		this.auditWriter = auditWriter;
 		this.resolver = resolver;
 	}
 
@@ -52,7 +57,12 @@ class SignedInUserFilter extends OncePerRequestFilter {
 	protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
 			throws ServletException, IOException {
 		Authentication authentication = SecurityContextHolder.getContext().getAuthentication();
-		if (authentication == null || !(authentication.getPrincipal() instanceof SignedInUser user) || !finished(authentication)) {
+		if (authentication == null || !(authentication.getPrincipal() instanceof SignedInUser user)) {
+			chain.doFilter(request, response);
+			return;
+		}
+		RequestAudit.signIn(user.signInId());
+		if (!finished(authentication)) {
 			chain.doFilter(request, response);
 			return;
 		}
@@ -97,6 +107,8 @@ class SignedInUserFilter extends OncePerRequestFilter {
 			}
 		}
 		if (membershipService.currentFacility(userId, facilityId).isEmpty()) {
+			FacilityContext.runWithContext(FacilityContext.forUserOnly(userId), () -> auditWriter.recordAlone(
+					AuditEvent.refused("facility.use", "facility", facilityId.uuid(), IamProblem.FACILITY_ACCESS_ENDED.code())));
 			throw new EReachException(IamProblem.FACILITY_ACCESS_ENDED,
 					"Your membership has ended or is suspended, or the facility is closed. Choose another facility.");
 		}
