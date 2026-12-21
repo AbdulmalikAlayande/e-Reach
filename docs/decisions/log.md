@@ -183,6 +183,20 @@ The operator or a facility admin invites a person with roles, department, dates 
 - A clinic cannot be renamed or turned off until item 11. Turning one off depends on visits, which do not exist yet. Approved by the maintainer on 20/12/2026.
 **See:** `ClinicService`, TC-006-69 to TC-006-74.
 
+### D-055 · 20/12/2026 · What the audit trail records, and how · Built
+- Every change, every refusal of access to a signed-in person and every sign-in leaves an event. A read is recorded only when it shows patient data, so none is yet.
+- The event of a change is saved with the change or not at all. A refusal is saved in a transaction of its own. A repeated request, a request with no session, and an attempt during a sign-in delay leave none, because nothing happened or nothing was checked. Neither does a request that is only out of order: before the sign-in is finished, before a facility is chosen, or from a screen loaded under another facility.
+- The database fills in the facility and the person from the transaction, and refuses a row that names another. A facility reads only its own events. Events outside any facility, such as sign-ins, have no facility.
+- `sign_in_id` joins the events of one sign-in. It is a random ID, not the session ID as PRD F4 first said, because a reader of the trail could take over a live session with that.
+- A password accepted before the code step is an event of its own, because someone who stops there may have stolen it. A failed sign-in is written by a new system actor, `SIGN_IN`, and names the account only when the username exists. What was typed is never stored, because people sometimes type their password as the username.
+- `details` holds only the keys of `AuditDetail`: role codes, the reason for a refusal (a problem code) and the MFA method. The last two are new to the ADR-009 list.
+- The policies are kept in `policy_set` under the SHA-256 of their files, and each event names the version it was decided under. `policies.lock` in the tests fails the build when a policy changes without a new version. Line endings do not count. Both were left over from D-052.
+- `purpose`, `person_id` and `break_glass` are added with the first patient records that need them. Approved by the maintainer on 20/12/2026.
+
+**Left for later:** sealing events that have no facility (item 32), who may read them (item 31), and the facility admin alerts (D-037).
+
+**See:** V11, the `audit` module, TC-009-01 to TC-009-14.
+
 ### D-011 · 28/10/2026 · The client is an installed desktop application · Decided
 The SvelteKit UI ships as an installed program with its own installer, running in a borderless window. The wrapper (Tauri, Electron or another) is the developer's choice. For WebAuthn, the window that handles sign-in and MFA must load the facility server's HTTPS address, because a bundled `file://`, `app://` or `tauri.localhost` origin can never match the facility's relying party ID.
 **Replaces:** PRD section 7, a PWA installed from Chrome.
