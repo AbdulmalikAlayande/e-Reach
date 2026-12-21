@@ -27,6 +27,7 @@ e-Reach MVP runs the outpatient department of a Nigerian general hospital, from 
 | 1.17 | 20/12/2026 | F3: the role check is built with YAML policies, and every endpoint declares its action; purpose, relationships and SQL conditions follow with the first clinical reads and lists (D-052). F2: `POST /facility/invitations` is built; the licensing body follows from the cadre |
 | 1.18 | 20/12/2026 | F2: `POST /auth/join-facility` is built; the third wrong PIN ends the session, counted on the account; an invitation is for the invited email only, and a membership that is over is replaced, not reopened (D-053) |
 | 1.19 | 20/12/2026 | F1: `POST /facility/clinics` (facility\_admin) and `GET /facility/clinics` (all staff of the facility) are built; a clinic is renamed or turned off only later (D-054) |
+| 1.20 | 20/12/2026 | F4: audit events are built for every change, refusal and sign-in; a read is recorded only when it shows patient data; `sign_in_id` replaces `session_id`, so the trail cannot open a session; `purpose`, `person_id` and `break_glass` come with the first patient records. F3: each policy set is stored, and a policy cannot change without a new version (D-055) |
 | 1.10 | 10/11/2026 | F2 records the built password sign-in backoff: five username/IP failures with 15, 30, 60, 120 and 240 second delays, a generic sixth rejection, reset on success, and no account lock (D-035) |
 | 1.8 | 01/11/2026 | Item 1 decisions (decision log D-021 to D-030): usernames stored as typed and unique ignoring case; every person has an email; no temporary passwords; the installer step is a first-run screen behind a one-time setup code and finishes only when the operator's MFA is confirmed; it offers all three MFA methods; every staff role needs MFA, elevated roles at once; what account screens may reveal; QR codes drawn with ZXing |
 | 1.7 | 01/11/2026 | From ER-004b and the ER-007 design (decision log D-003 to D-017): `shared` may use Spring and holds the error module and the base entity; RFC 9457 details in section 10 (type URIs, `instance`, `about:blank`, 412 and 428); the client is an installed desktop app, not a PWA; the first platform operator is created by the installer and being an operator is a flag on the account; staff join by invitation instead of a one-time password shown on screen; MFA methods are an authenticator app, an email code or a facility-issued passkey; section 9 adds `mfa_method` and `mfa_challenge`; open questions updated |
@@ -193,7 +194,7 @@ Use these words exactly, in code, tickets and conversation. Most bugs in health 
 | Row version | A number that goes up on every update, used to stop two people silently overwriting each other. |
 | Migration | A numbered SQL file that Flyway runs once, in order, to change the database. The only way tables are created or altered. |
 | ereach\_owner, ereach\_app | The two database users. The owner creates tables and is used only by Flyway; the application connects as ereach\_app, which owns nothing, so row-level security always applies to it. |
-| System actor | A user\_account row of kind system with a fixed ID (installer, reference data, audit sealer, outbox sender), used as the author of work no person does. It can never sign in (section 8, rule 19). |
+| System actor | A user\_account row of kind system with a fixed ID (installer, reference data, audit sealer, outbox sender, sign-in), used as the author of work no person does. It can never sign in (section 8, rule 19). |
 | Backoff | After failed sign-ins for one username from one PC, each further password-only attempt from that PC must wait longer. It replaces an account lock, so nobody at another PC can lock a user out (F2). |
 | MFA | A second proof at sign-in besides the password: a 6-digit code from an authenticator app (TOTP), a code sent by email, or a passkey on a security key. Required for every staff role: at once for platform operators, `facility_admin` and `data_protection_lead`, within 30 days for the rest (F2). |
 | Hardware key | A small USB or NFC security key the facility issues to a user, used as a passkey for MFA. e-Reach stores only its public key, so nothing secret about it is on the server, and refuses keys that can be copied to other devices. |
@@ -318,7 +319,7 @@ These rules exist because each one prevents a specific, expensive mistake. Code 
 16. **The schema changes only through Flyway, in expand-then-contract steps.** Add the new column, ship code that writes both, migrate, then remove the old one in a later release. Never edit a migration that has been merged. Flyway, connected as ereach\_owner, is the only thing that creates or alters tables: Hibernate runs with ddl-auto: validate, and libraries that would create their own tables (Spring Session, Spring Modulith) have that switched off. Their tables are copied unchanged from the library's own schema file into migration V1\_1, as described in the e-Reach Setup Guide, Chapter 8.
 17. **No secrets in the repository.** A hospital's server gets its passwords and keys from environment variables set by the installer; the dev defaults in application.yml and `deploy/dev.yml` are for local use only.
 18. **Every feature ships with tests at three levels:** unit tests for rules, integration tests against real PostgreSQL through Testcontainers, and API tests through MockMvc. Every policy file ships with tests for at least one allow and one deny. Integration tests connect exactly as production does: the application as ereach\_app and Flyway as ereach\_owner. They never connect as the database superuser (so no @ServiceConnection), because PostgreSQL does not apply row-level security to a superuser and tenancy tests would pass without proving anything.
-19. **Every write has a named author, a person or a system actor, and the database fills it in.** Why: an empty `created_by` cannot tell "the system did this" from "a bug forgot to set it". How: `created_by` and `updated_by` are `uuid NOT NULL DEFAULT NULLIF(current_setting('app.user_id', true), '')::uuid`, and `created_at` and `updated_at` are `timestamptz NOT NULL DEFAULT now()`, so an insert sets the updated pair equal to the created pair (`now()` is one moment for the whole transaction). A `set_audit_columns` trigger runs before every update on editable tables: it keeps `created_at` and `created_by` as they were and sets `updated_at` to `now()` and `updated_by` from `app.user_id`. A write made without a user in the context fails on NOT NULL. Work no person does runs as a system actor: a `user_account` row of kind `system` with a fixed UUID from `SystemActors` in `shared` (installer, reference data, audit sealer, outbox sender), which can never sign in. The Java base entity maps the four columns with Hibernate's `@Generated`, so Java never writes them and reads back what the database set. Reference and transport tables have no author columns.
+19. **Every write has a named author, a person or a system actor, and the database fills it in.** Why: an empty `created_by` cannot tell "the system did this" from "a bug forgot to set it". How: `created_by` and `updated_by` are `uuid NOT NULL DEFAULT NULLIF(current_setting('app.user_id', true), '')::uuid`, and `created_at` and `updated_at` are `timestamptz NOT NULL DEFAULT now()`, so an insert sets the updated pair equal to the created pair (`now()` is one moment for the whole transaction). A `set_audit_columns` trigger runs before every update on editable tables: it keeps `created_at` and `created_by` as they were and sets `updated_at` to `now()` and `updated_by` from `app.user_id`. A write made without a user in the context fails on NOT NULL. Work no person does runs as a system actor: a `user_account` row of kind `system` with a fixed UUID from `SystemActors` in `shared` (installer, reference data, audit sealer, outbox sender, sign-in), which can never sign in. The Java base entity maps the four columns with Hibernate's `@Generated`, so Java never writes them and reads back what the database set. Reference and transport tables have no author columns.
 
 ### Record lifecycles (rule 7)
 
@@ -602,7 +603,7 @@ when:
 - [ ] Each policy file has at least one allow test and one deny test, run in CI.
 - [ ] A doctor without a care relationship gets 404 on the encounter; after break-glass with a reason the read succeeds and the audit event has `break_glass = true`.
 - [ ] Policy evaluation adds under 10 ms at p95 to a single-record request.
-- [ ] Changing a policy file without changing its `version` fails the build.
+- [x] Changing a policy file without changing its `version` fails the build.
 
 **Endpoints:** `POST /access/break-glass`, `GET /access/break-glass?status=unreviewed` (data\_protection\_lead), `POST /access/break-glass/{id}/review`.
 
@@ -612,7 +613,7 @@ when:
 
 **Sprint 1 for events, Sprint 2 for sealing.** **Goal:** anyone checking later can see who did what to which record, when, for what purpose and whether it was allowed, and can prove the record of it was not altered.
 
-**What gets recorded.** One `audit_event` per access decision and per data change, written in the same transaction as the change: `seq` (an increasing number), `occurred_at` (server time), `actor_user_id`, `actor_roles`, `session_id`, `action`, `resource_type`, `resource_id`, `person_id` (when the record is about a patient), `purpose`, `decision`, `policy_ids`, `policy_version`, `break_glass`, `client_ip`. It never holds clinical text, names or patient values; only IDs and metadata, plus values for fields on the audit allowlist (B2-11), such as facility settings.
+**What gets recorded.** One `audit_event` per change, per refusal of access to a signed-in person and per sign-in or failed sign-in, and one per read that shows patient data (D-055). The event of a change is written in the same transaction as the change. Built: `seq` (an increasing number), `occurred_at` (server time), `facility_id` (empty outside a facility, such as at sign-in), `actor_user_id`, `actor_roles`, `sign_in_id` (joins the events of one sign-in; never the session ID), `action`, `resource_type`, `resource_id`, `decision`, `policy_ids`, `policy_version`, `client_ip`, `details`. To be added with the first patient records: `person_id` (when the record is about a patient), `purpose` and `break_glass`. An event never holds clinical text, names or patient values; only IDs and metadata, plus values for fields on the audit allowlist (B2-11), such as facility settings.
 
 **How sealing works, step by step**
 
@@ -632,12 +633,12 @@ when:
 
 **Acceptance criteria**
 
-- [ ] Every endpoint in the API test suite produces at least one audit event (a test checks this across all endpoints).
-- [ ] `UPDATE audit_event ...` and `DELETE FROM audit_event ...` as the application role fail with a permission error.
+- [x] Every endpoint that writes leaves an audit event, and so does every read that shows patient data once there is one (a test checks this across all writing endpoints; TC-009-01).
+- [x] `UPDATE audit_event ...` and `DELETE FROM audit_event ...` as the application role fail with a permission error.
 - [ ] Changing one byte of one sealed event in the database (as the migration role, in a test) makes verification report that seal.
 - [ ] Deleting a sealed event is detected, and an event sealed more than 5 minutes after its occurred\_at time is flagged as a possible backdated insert.
 - [ ] Under a load test of 200 writes per second, no request waits on the sealer.
-- [ ] A rolled-back data change leaves no change event behind, a committed one always has its event, and a denied request always leaves its denial event.
+- [x] A rolled-back data change leaves no change event behind, a committed one always has its event, and a denied request always leaves its denial event.
 
 **Endpoints:** `GET /audit/events?personId=&userId=&from=&to=` (data\_protection\_lead), `POST /audit/verify` (data\_protection\_lead), `GET /audit/seals/latest`.
 
@@ -1175,7 +1176,7 @@ Do ER-001 to ER-004a in order; they unblock everything else. ER-004b is built in
 | ER-006 | Facility, clinic and settings tables, with the national facility code and state registration on the facility, and the states and LGAs reference data; migration and application database roles; RLS enabled and forced, with WITH CHECK, on each facility table in the migration that creates it; `set_config` transaction hook for `app.facility_id` and `app.user_id`, with its tests | F1 | In progress |
 | ER-007 | Users, practitioner profiles, memberships, role assignments, sign-in, MFA, facility switch, idle lock with PIN | F2 | Not started |
 | ER-008 | Policy engine version 1: YAML loader, decision context, evaluator, SQL predicate compiler for role and facility conditions, RBAC policies with tests | F3 | In progress: the loader, evaluator and role policies are built (D-052) |
-| ER-009 | Audit events: same-transaction writer for changes, separate-transaction writer for denials, insert-only grants, the every-endpoint-is-audited test | F4 | Not started |
+| ER-009 | Audit events: same-transaction writer for changes, separate-transaction writer for denials, insert-only grants, the every-endpoint-is-audited test | F4 | In progress: events are built (D-055); searching, sealing and checking them are not |
 | ER-010 | Registration and search API with duplicate check and hospital number sequence | F6 | Not started |
 | ER-011 | Frontend shell: sign-in, facility picker, idle lock screen, layout, API client that adds `Idempotency-Key` and `If-Match` | F2, section 10 | Not started |
 | ER-012 | Frontend patient search and registration screens, including the duplicate comparison view | F6 | Not started |
