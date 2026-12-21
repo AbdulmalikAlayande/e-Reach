@@ -1,5 +1,7 @@
 package ng.ereach.facilityserver.iam.services;
 
+import ng.ereach.facilityserver.audit.AuditEvent;
+import ng.ereach.facilityserver.audit.AuditWriter;
 import ng.ereach.facilityserver.iam.dtos.CreatePlatformOperatorRequest;
 import ng.ereach.facilityserver.iam.dtos.UserAccountResponse;
 import ng.ereach.facilityserver.iam.entities.UserAccount;
@@ -36,16 +38,19 @@ class PlatformSetupServiceImpl implements PlatformSetupService {
 	private final UserAccountRepository userAccountRepository;
 	private final MfaMethodRepository mfaMethodRepository;
 	private final PasswordEncoder passwordEncoder;
+	private final AuditWriter auditWriter;
 	private final TransactionTemplate transaction;
 	private final Clock clock;
 
 	PlatformSetupServiceImpl(UserAccountRepository userAccountRepository, MfaMethodRepository mfaMethodRepository,
-								PasswordEncoder passwordEncoder, TransactionTemplate transaction, JdbcTemplate jdbcTemplate,
+								PasswordEncoder passwordEncoder, AuditWriter auditWriter,
+								TransactionTemplate transaction, JdbcTemplate jdbcTemplate,
 								Clock clock) {
 		this.jdbcTemplate = jdbcTemplate;
 		this.userAccountRepository = userAccountRepository;
 		this.mfaMethodRepository = mfaMethodRepository;
 		this.passwordEncoder = passwordEncoder;
+		this.auditWriter = auditWriter;
 		this.transaction = transaction;
 		this.clock = clock;
 	}
@@ -78,7 +83,9 @@ class PlatformSetupServiceImpl implements PlatformSetupService {
 				blankToNull(request.phone()), passwordEncoder.encode(request.password()), passwordEncoder.encode(request.pin()));
 		operator.makePlatformOperator();
 		operator.setMfaRequiredBy(Instant.now(clock)); // an elevated role needs MFA at once (D-028)
-		return UserAccountResponse.fromEntity(userAccountRepository.saveAndFlush(operator));
+		userAccountRepository.saveAndFlush(operator);
+		auditWriter.record(AuditEvent.done("platform_operator.create", "user_account", operator.getId().uuid()));
+		return UserAccountResponse.fromEntity(operator);
 	}
 
 	/** The phone is optional: absent or blank is stored as null. */
