@@ -3,6 +3,10 @@ package ng.ereach.facilityserver.iam.services;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import ng.ereach.facilityserver.audit.AuditDetail;
+import ng.ereach.facilityserver.audit.AuditEvent;
+import ng.ereach.facilityserver.audit.AuditWriter;
+import ng.ereach.facilityserver.audit.RequestAudit;
 import ng.ereach.facilityserver.iam.dtos.FacilityChoice;
 import ng.ereach.facilityserver.iam.dtos.JoinFacilityRequest;
 import ng.ereach.facilityserver.iam.dtos.MfaResponse;
@@ -27,6 +31,7 @@ import ng.ereach.shared.errors.CommonProblem;
 import ng.ereach.shared.errors.EReachException;
 import ng.ereach.shared.errors.RecordNotFoundException;
 import ng.ereach.shared.id.FacilityId;
+import ng.ereach.shared.id.SystemActors;
 import ng.ereach.shared.id.UserId;
 import org.jspecify.annotations.Nullable;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -61,11 +66,15 @@ import java.util.function.Supplier;
 @Service
 class AuthServiceImpl implements AuthService {
 
+	private static final String ACCOUNT = "user_account";
+	private static final String FACILITY = "facility";
+
 	private final UserAccountRepository userAccountRepository;
 	private final MfaMethodRepository mfaMethodRepository;
 	private final MFAService mfaService;
 	private final MembershipService membershipService;
 	private final InvitationService invitationService;
+	private final AuditWriter auditWriter;
 	private final PinCheck pinCheck;
 	private final FindByIndexNameSessionRepository<? extends Session> sessions;
 	private final PasswordEncoder passwordEncoder;
@@ -79,7 +88,7 @@ class AuthServiceImpl implements AuthService {
 
 	AuthServiceImpl(UserAccountRepository userAccountRepository, MfaMethodRepository mfaMethodRepository,
 					MFAService mfaService, MembershipService membershipService,
-					InvitationService invitationService, PinCheck pinCheck,
+					InvitationService invitationService, AuditWriter auditWriter, PinCheck pinCheck,
 					FindByIndexNameSessionRepository<? extends Session> sessions, PasswordEncoder passwordEncoder,
 					SignInThrottleService throttleService,
 					TransactionTemplate transaction, JdbcTemplate jdbcTemplate, Clock clock) {
@@ -88,6 +97,7 @@ class AuthServiceImpl implements AuthService {
 		this.mfaService = mfaService;
 		this.membershipService = membershipService;
 		this.invitationService = invitationService;
+		this.auditWriter = auditWriter;
 		this.pinCheck = pinCheck;
 		this.sessions = sessions;
 		this.passwordEncoder = passwordEncoder;
@@ -104,7 +114,8 @@ class AuthServiceImpl implements AuthService {
 	public SignInResponse signIn(SignInRequest request, HttpServletRequest servletRequest,
 								 HttpServletResponse servletResponse) {
 		InetAddress clientIp = clientIp(servletRequest);
-		PendingSignIn next = transaction.execute(_ -> checkPassword(request, clientIp));
+		UUID signInId = startAttempt();
+		PendingSignIn next = asSignIn(() -> checkPassword(request, clientIp, signInId));
 		if (next == null) {
 			throw new InvalidCredentialsException();
 		}
@@ -112,7 +123,7 @@ class AuthServiceImpl implements AuthService {
 	}
 
 	/** Null for any failure. A right password does not clear the row: only a finished sign-in does. */
-	private @Nullable PendingSignIn checkPassword(SignInRequest request, InetAddress clientIp) {
+	private @Nullable PendingSignIn checkPassword(SignInRequest request, InetAddress clientIp, UUID signInId) {
 		try {
 			throttleService.checkPasswordAllowed(request.username(), clientIp);
 		} catch (SignInThrottleService.ThrottledSignInException ignored) {
@@ -121,6 +132,7 @@ class AuthServiceImpl implements AuthService {
 		UserAccount account = activePersonWithPassword(request.username(), request.password());
 		if (account == null) {
 			throttleService.recordPasswordFailure(request.username(), clientIp);
+			recordFailure(accountIdOf(request.username()), new InvalidCredentialsException());
 			return null;
 		}
 
@@ -135,7 +147,11 @@ class AuthServiceImpl implements AuthService {
 			stage = SignInStage.SIGNED_IN;
 			throttleService.resetFailures(request.username(), clientIp);
 		}
-		return new PendingSignIn(new SignedInUser(account.getId().uuid(), account.getUsername()), stage, methods,
+		if (stage != SignInStage.SIGNED_IN) {
+			// Someone who stops here may have a stolen password.
+			auditWriter.record(AuditEvent.done("session.password_accepted", ACCOUNT, account.getId().uuid()));
+		}
+		return new PendingSignIn(new SignedInUser(account.getId().uuid(), account.getUsername(), null, signInId), stage, methods,
 				methods.isEmpty() ? deadline : null);
 	}
 
@@ -148,7 +164,7 @@ class AuthServiceImpl implements AuthService {
 		InetAddress clientIp = clientIp(servletRequest);
 		CodeResult result = asUser(user, () -> checkCode(user, request, clientIp));
 		if (result == CodeResult.ACCEPTED) {
-			finishSignIn(user, servletRequest, servletResponse);
+			finishSignIn(user, request.method(), servletRequest, servletResponse);
 			return SignInResponse.signedIn();
 		}
 		if (result == CodeResult.LAST_TRY_USED) {
@@ -170,6 +186,7 @@ class AuthServiceImpl implements AuthService {
 			return CodeResult.REFUSED;
 		} catch (InvalidMfaCodeException | MfaMethodNotConfirmedException | RecordNotFoundException wrongCode) {
 			int failures = throttleService.recordPasswordFailure(user.username(), clientIp);
+			recordFailure(user.userId(), wrongCode);
 			return failures >= SignInThrottleService.MAX_FAILURES ? CodeResult.LAST_TRY_USED : CodeResult.REFUSED;
 		}
 	}
@@ -180,6 +197,7 @@ class AuthServiceImpl implements AuthService {
 	public SignInResponse signInWithMfa(SignInWithMfaRequest request, HttpServletRequest servletRequest,
 										HttpServletResponse servletResponse) {
 		InetAddress clientIp = clientIp(servletRequest);
+		UUID signInId = startAttempt();
 		// Refuses cheaply before the slow password hash; checkPasswordAndCode checks again, under the same lock.
 		Boolean waiting = transaction.execute(_ -> {
 			try {
@@ -195,15 +213,15 @@ class AuthServiceImpl implements AuthService {
 
 		UserAccount account = transaction.execute(_ -> activePersonWithPassword(request.username(), request.password()));
 		if (account == null) {
-			transaction.executeWithoutResult(_ -> checkPasswordAndCode(null, request, clientIp));
+			asSignIn(() -> checkPasswordAndCode(null, request, clientIp));
 			throw new InvalidCredentialsException();
 		}
-		SignedInUser user = new SignedInUser(account.getId().uuid(), account.getUsername());
+		SignedInUser user = new SignedInUser(account.getId().uuid(), account.getUsername(), null, signInId);
 		if (!asUser(user, () -> checkPasswordAndCode(user, request, clientIp))) {
 			throw new InvalidCredentialsException();
 		}
-		// The facility admin alert and the audit event wait for ER-009 (D-037).
-		finishSignIn(user, servletRequest, servletResponse);
+		// The facility admin alert waits for a way to deliver it (D-037).
+		finishSignIn(user, request.method(), servletRequest, servletResponse);
 		return SignInResponse.signedIn();
 	}
 
@@ -219,16 +237,18 @@ class AuthServiceImpl implements AuthService {
 		} catch (SignInThrottleService.ThrottledSignInException duringADelay) {
 			return false;
 		}
+		EReachException refusal = new InvalidCredentialsException();
 		if (user != null) {
 			try {
 				mfaService.verifyMfa(account(user), request.method(), request.code());
 				throttleService.resetFailures(request.username(), clientIp);
 				return true;
 			} catch (EReachException wrongCode) {
-				// Counted below.
+				refusal = wrongCode; // counted below
 			}
 		}
 		throttleService.recordMfaFailure(request.username(), clientIp);
+		recordFailure(user == null ? accountIdOf(request.username()) : user.userId(), refusal);
 		return false;
 	}
 
@@ -237,7 +257,11 @@ class AuthServiceImpl implements AuthService {
 	@Override
 	public MfaResponse startMfaSetup(String method) {
 		SignedInUser user = currentUser();
-		return asUser(user, () -> mfaService.setupMfa(account(user), method));
+		return asUser(user, () -> {
+			MfaResponse started = mfaService.setupMfa(account(user), method);
+			auditWriter.record(AuditEvent.done("mfa.setup_start", ACCOUNT, user.userId()).with(AuditDetail.MFA_METHOD, method));
+			return started;
+		});
 	}
 
 	@Override
@@ -250,11 +274,13 @@ class AuthServiceImpl implements AuthService {
 				// Confirming the first operator closes the set-up path, so wait for any run of it to finish.
 				jdbcTemplate.query("SELECT pg_advisory_xact_lock(?)", _ -> null, PlatformSetupServiceImpl.SETUP_LOCK);
 			}
-			return mfaService.confirmMfa(account, method, code);
+			MfaResponse response = mfaService.confirmMfa(account, method, code);
+			auditWriter.record(AuditEvent.done("mfa.confirm", ACCOUNT, user.userId()).with(AuditDetail.MFA_METHOD, method));
+			return response;
 		});
 		if (currentStage() == SignInStage.MFA_SETUP) {
 			transaction.executeWithoutResult(_ -> throttleService.resetFailures(user.username(), clientIp(servletRequest)));
-			finishSignIn(user, servletRequest, servletResponse);
+			finishSignIn(user, method, servletRequest, servletResponse);
 		}
 		return confirmed;
 	}
@@ -269,9 +295,13 @@ class AuthServiceImpl implements AuthService {
 										  HttpServletResponse servletResponse) {
 		SignedInUser user = currentUser();
 		if (membershipService.currentFacility(new UserId(user.userId()), facilityId).isEmpty()) {
+			auditWriter.recordAlone(AuditEvent.refused("session.choose_facility", FACILITY, facilityId.uuid(),
+					CommonProblem.NOT_FOUND.code()));
 			throw new RecordNotFoundException("You cannot work in this facility now.");
 		}
-		// The audit event of switching facility waits for ER-009.
+		// Inside the facility, so its own trail shows who came to work there.
+		FacilityContext.runWithContext(FacilityContext.forFacility(facilityId, new UserId(user.userId())),
+				() -> auditWriter.recordAlone(AuditEvent.done("session.choose_facility", FACILITY, facilityId.uuid())));
 		SignedInUser inside = user.in(facilityId.uuid());
 		promote(inside, SignInStage.SIGNED_IN, servletRequest, servletResponse);
 		return describe(inside, SignInStage.SIGNED_IN);
@@ -283,7 +313,14 @@ class AuthServiceImpl implements AuthService {
 		SignedInUser user = currentUser();
 		UserId userId = new UserId(user.userId());
 		// Its own transaction, so a wrong PIN is counted even though the request is refused.
-		switch (asUser(user, () -> pinCheck.check(userId, request.pin()))) {
+		PinCheck.Result result = asUser(user, () -> {
+			PinCheck.Result checked = pinCheck.check(userId, request.pin());
+			if (checked != PinCheck.Result.RIGHT) {
+				auditWriter.record(AuditEvent.refused("session.pin_failed", ACCOUNT, user.userId(), IamProblem.INVALID_PIN.code()));
+			}
+			return checked;
+		});
+		switch (result) {
 			case WRONG -> throw new EReachException(IamProblem.INVALID_PIN, "Check the PIN you chose for this account.");
 			case SIGN_IN_AGAIN -> {
 				endSession(servletRequest);
@@ -299,7 +336,7 @@ class AuthServiceImpl implements AuthService {
 		String thisSession = servletRequest.getSession().getId();
 		sessions.findByPrincipalName(userId.toString()).keySet().stream()
 				.filter(id -> !id.equals(thisSession)).forEach(sessions::deleteById);
-		SignedInUser outside = new SignedInUser(user.userId(), user.username());
+		SignedInUser outside = user.in(null);
 		promote(outside, SignInStage.MFA_SETUP, servletRequest, servletResponse);
 		return describe(outside, SignInStage.MFA_SETUP);
 	}
@@ -316,6 +353,11 @@ class AuthServiceImpl implements AuthService {
 
 	@Override
 	public void signOut(HttpServletRequest servletRequest) {
+		SignedInUser user = currentUser();
+		asUser(user, () -> {
+			auditWriter.record(AuditEvent.done("session.sign_out", ACCOUNT, user.userId()));
+			return null;
+		});
 		endSession(servletRequest);
 	}
 
@@ -344,6 +386,28 @@ class AuthServiceImpl implements AuthService {
 				.orElseThrow(() -> new RecordNotFoundException("This account no longer exists."));
 	}
 
+	/** A new ID for the audit events of this attempt, whatever session the request came with. */
+	private static UUID startAttempt() {
+		UUID signInId = UUID.randomUUID();
+		RequestAudit.signIn(signInId);
+		return signInId;
+	}
+
+	/** Never holds what was typed as the username, because people sometimes type their password there (D-055). */
+	private void recordFailure(@Nullable UUID accountId, EReachException refusal) {
+		auditWriter.record(AuditEvent.refused("session.sign_in_failed", ACCOUNT, accountId, refusal.problemType().code()));
+	}
+
+	private @Nullable UUID accountIdOf(String username) {
+		return userAccountRepository.findByUsernameIgnoreCase(username).map(account -> account.getId().uuid()).orElse(null);
+	}
+
+	/** Runs one step before it is known who is there, in one transaction, with the sign-in actor as its author. */
+	private <T> T asSignIn(Supplier<T> step) {
+		return FacilityContext.callWithContext(FacilityContext.forUserOnly(SystemActors.SIGN_IN),
+				() -> transaction.execute(_ -> step.get()));
+	}
+
 	/** Runs one step as the account itself, in one transaction, so the database names it as the author. */
 	private <T> T asUser(SignedInUser user, Supplier<T> step) {
 		return FacilityContext.callWithContext(FacilityContext.forUserOnly(new UserId(user.userId())),
@@ -367,9 +431,13 @@ class AuthServiceImpl implements AuthService {
 				.orElseThrow();
 	}
 
-	private void finishSignIn(SignedInUser user, HttpServletRequest request, HttpServletResponse response) {
+	/** @param mfaMethod the method that was just proved; null when the password was enough */
+	private void finishSignIn(SignedInUser user, @Nullable String mfaMethod, HttpServletRequest request,
+							  HttpServletResponse response) {
 		asUser(user, () -> {
 			pinCheck.forgetFailures(new UserId(user.userId()));
+			AuditEvent signedIn = AuditEvent.done("session.sign_in", ACCOUNT, user.userId());
+			auditWriter.record(mfaMethod == null ? signedIn : signedIn.with(AuditDetail.MFA_METHOD, mfaMethod));
 			return null;
 		});
 		promote(user, SignInStage.SIGNED_IN, request, response);
@@ -409,7 +477,7 @@ class AuthServiceImpl implements AuthService {
 
 		SignInResponse withSession(AuthServiceImpl service, HttpServletRequest request, HttpServletResponse response) {
 			if (stage == SignInStage.SIGNED_IN) {
-				service.finishSignIn(user, request, response);
+				service.finishSignIn(user, null, request, response);
 			} else {
 				service.promote(user, stage, request, response);
 			}
