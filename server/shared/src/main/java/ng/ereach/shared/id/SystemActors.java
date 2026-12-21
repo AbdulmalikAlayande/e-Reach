@@ -15,6 +15,9 @@ public final class SystemActors {
 	/** Sends outbox entries to the central platform (Phase 2). */
 	public static final UserId OUTBOX_SENDER = UserId.of("00000000-0000-7000-8000-000000000004");
 
+	/** Checks sign-in attempts, before it is known who is there (D-055). */
+	public static final UserId SIGN_IN = UserId.of("00000000-0000-7000-8000-000000000005");
+
 	private SystemActors() {
 	}
 }
