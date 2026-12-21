@@ -5,11 +5,16 @@ import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 
 /** The policies of this release, checked as a whole when they are read. */
 final class PolicySet {
@@ -18,9 +23,15 @@ final class PolicySet {
 			YAMLMapper.builder().enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
 
 	private final List<Policy> policies;
+	private final String version;
 
-	private PolicySet(List<Policy> policies) {
+	private PolicySet(List<Policy> policies, String version) {
 		this.policies = policies;
+		this.version = version;
+	}
+
+	/** @param policyIds the policies that led to the answer; none when no policy allows it */
+	record Decision(boolean allowed, List<String> policyIds) {
 	}
 
 	/** Reads the files, by name. Any mistake is an error, because a policy that is not understood must never be skipped. */
@@ -43,7 +54,9 @@ final class PolicySet {
 			}
 			policies.add(policy);
 		});
-		return new PolicySet(List.copyOf(policies));
+		StringBuilder checksums = new StringBuilder();
+		new TreeMap<>(files).forEach((file, yaml) -> checksums.append(file).append(' ').append(checksum(yaml)).append('\n'));
+		return new PolicySet(List.copyOf(policies), checksum(checksums.toString()));
 	}
 
 	private static String problemWith(Policy policy, Set<String> knownRoles) {
@@ -60,9 +73,34 @@ final class PolicySet {
 	}
 
 	/** No matching policy means no, and any deny beats any allow (PRD F3). */
-	boolean allows(String action, Set<String> roles) {
+	Decision decide(String action, Set<String> roles) {
 		List<Policy> matching = policies.stream().filter(policy -> policy.matches(action, roles)).toList();
-		return !matching.isEmpty() && matching.stream().allMatch(policy -> policy.effect() == Policy.Effect.ALLOW);
+		List<Policy> denying = matching.stream().filter(policy -> policy.effect() == Policy.Effect.DENY).toList();
+		return new Decision(!matching.isEmpty() && denying.isEmpty(),
+				(denying.isEmpty() ? matching : denying).stream().map(Policy::id).toList());
+	}
+
+	boolean allows(String action, Set<String> roles) {
+		return decide(action, roles).allowed();
+	}
+
+	/** The SHA-256 of all the files, which every decision is recorded with (ADR-008). */
+	String version() {
+		return version;
+	}
+
+	List<Policy> policies() {
+		return policies;
+	}
+
+	/** The SHA-256 of one file, the same whether it was checked out with Windows or Linux line endings. */
+	static String checksum(String yaml) {
+		try {
+			return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+					.digest(yaml.replace("\r\n", "\n").getBytes(StandardCharsets.UTF_8)));
+		} catch (NoSuchAlgorithmException e) {
+			throw new IllegalStateException("Every Java runtime has SHA-256", e);
+		}
 	}
 
 	/** Whether any policy allows this action to someone. */
