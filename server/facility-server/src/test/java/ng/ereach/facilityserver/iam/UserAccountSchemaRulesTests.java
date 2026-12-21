@@ -51,7 +51,7 @@ class UserAccountSchemaRulesTests extends PostgresIntegrationTest {
 		// As the table owner: empty everything that refers to a person or a facility, then remove every
 		// person account, so only the four system actors remain (D-017; user_account is never truncated).
 		JdbcTemplate owner = new JdbcTemplate(new DriverManagerDataSource(databaseUrl, "ereach_owner", "ereach_owner"));
-		owner.execute("TRUNCATE idempotency_record, invitation, mfa_challenge, mfa_method, practitioner_profile, role_assignment, facility_membership, "
+		owner.execute("TRUNCATE audit_event, idempotency_record, invitation, mfa_challenge, mfa_method, practitioner_profile, role_assignment, facility_membership, "
 				+ "user_security_key, facility_setting, clinic, facility, lga, state");
 		owner.update("DELETE FROM user_account WHERE kind = 'person'");
 		owner.update("INSERT INTO state (code, name) VALUES ('LA', 'Lagos')");
