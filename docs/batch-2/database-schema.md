@@ -264,7 +264,7 @@ FROM ereach_app;
 
 ## V3: Identity tables
 
-Staff accounts, the four system actors, MFA methods and challenges, sign-in protection, security keys, clinician credentials, memberships and roles (PRD F2, ADR-020, ADR-021). Spring Session's own tables are in V1\_1. The SQL below is the migration file as it stands on 01/11/2026.
+Staff accounts, the system actors (V11 adds a fifth, for sign-in), MFA methods and challenges, sign-in protection, security keys, clinician credentials, memberships and roles (PRD F2, ADR-020, ADR-021). Spring Session's own tables are in V1\_1. The SQL below is the migration file as it stands on 01/11/2026.
 
 D-009 is in the file: `user_account.is_platform_operator`, the system-secrets check that refuses it for a system account, and a `role_code` list without `'platform_operator'`. The invitation table of D-010 and D-050 came later, in V8 (below).
 
@@ -652,7 +652,65 @@ ALTER TABLE user_account
     ADD COLUMN pin_failures INTEGER NOT NULL DEFAULT 0 CHECK (pin_failures BETWEEN 0 AND 3);
 ```
 
+## V11: Audit events
+
+Who did what, and when (PRD F4, ADR-009, D-055), with the stored copy of each policy set. The SQL below is the migration file as it stands on 20/12/2026. `policy_set` has no separate ID, because its version is already unique. Tests that empty tables must include `audit_event`.
+
+```sql
+-- V11__audit_event.sql
+-- Who did what, and when (PRD F4, ADR-009, D-055). The application may only add rows; sealing them comes later.
+
+-- The actor of a sign-in attempt, before it is known who is there.
+INSERT INTO user_account (id, kind, username, full_name, must_change_password, created_by, updated_by)
+VALUES ('00000000-0000-7000-8000-000000000005', 'system', 'system.sign_in', 'Sign-in', false,
+        '00000000-0000-7000-8000-000000000001', '00000000-0000-7000-8000-000000000001');
+
+-- Every set of policies this server has run, as a record only: the running code reads them from the release (ADR-008).
+CREATE TABLE policy_set (
+    version     TEXT PRIMARY KEY CHECK (version ~ '^[0-9a-f]{64}$'),   -- SHA-256 of the policy files
+    definition  JSONB NOT NULL,                                        -- the files, by name
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_by  UUID NOT NULL DEFAULT '00000000-0000-7000-8000-000000000001'   -- the server itself, at startup
+);
+REVOKE UPDATE ON policy_set FROM ereach_app;
+
+CREATE TABLE audit_event (
+    id              UUID PRIMARY KEY,
+    facility_id     UUID REFERENCES facility (id)               -- empty outside a facility, such as at sign-in
+        DEFAULT NULLIF(current_setting('app.facility_id', true), '')::UUID,
+    seq             BIGINT GENERATED ALWAYS AS IDENTITY,
+    occurred_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actor_user_id   UUID NOT NULL DEFAULT NULLIF(current_setting('app.user_id', true), '')::UUID,
+    actor_roles     TEXT[] NOT NULL DEFAULT '{}',
+    sign_in_id      UUID,                                       -- joins the events of one sign-in; never the session ID
+    action          TEXT NOT NULL CHECK (btrim(action) <> ''),
+    resource_type   TEXT NOT NULL CHECK (btrim(resource_type) <> ''),
+    resource_id     UUID,
+    decision        TEXT NOT NULL CHECK (decision IN ('allow', 'deny')),
+    policy_ids      TEXT[] NOT NULL DEFAULT '{}',
+    policy_version  TEXT REFERENCES policy_set (version),       -- empty when no policy was asked
+    client_ip       INET,
+    details         JSONB NOT NULL DEFAULT '{}'::JSONB,         -- only the keys of AuditDetail; never patient data
+
+    CONSTRAINT ux_audit_event_seq UNIQUE (seq),
+    CONSTRAINT ux_audit_event_facility_id UNIQUE (facility_id, id),
+    CONSTRAINT ck_audit_event_policy CHECK (cardinality(policy_ids) = 0 OR policy_version IS NOT NULL)
+);
+CREATE INDEX ix_audit_event_actor ON audit_event (facility_id, actor_user_id, occurred_at);
+REVOKE UPDATE ON audit_event FROM ereach_app;
+
+-- A facility sees its own events. Nobody can add one for another facility or in another person's name.
+ALTER TABLE audit_event ENABLE ROW LEVEL SECURITY;
+ALTER TABLE audit_event FORCE ROW LEVEL SECURITY;
+CREATE POLICY p_audit_event ON audit_event
+    USING (facility_id IS NOT DISTINCT FROM NULLIF(current_setting('app.facility_id', true), '')::UUID)
+    WITH CHECK (facility_id IS NOT DISTINCT FROM NULLIF(current_setting('app.facility_id', true), '')::UUID
+        AND actor_user_id = NULLIF(current_setting('app.user_id', true), '')::UUID);
+```
+
 ## V4: Audit tables
+
+**Partly built, by V11 above.** `audit_event` below is the first plan and is kept for the columns still to come: `person_id`, `purpose` and `break_glass`. The three seal tables are not built.
 
 All four are insert-only (ADR-009). `occurred_at` and `actor_user_id` serve as the event's `created_at` and `created_by`. `person_id` has no foreign key on purpose: an audit row must never block, or be blocked by, the data it describes.
 
@@ -1627,6 +1685,8 @@ Two rules the database cannot check alone are the application's job: a charge is
 ## V9: Access, claims, sync and idempotency tables
 
 The tables behind clinical access (ADR-013), claims (PRD F13, ADR-012), and the transport tables (ADR-010, ADR-011). They come last because they point at visits, lab orders and charges.
+
+`policy_set` was built by V11, with its version as the key.
 
 ```sql
 -- V9__access_claims_sync.sql
