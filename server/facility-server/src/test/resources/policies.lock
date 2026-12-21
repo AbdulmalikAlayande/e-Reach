@@ -1,0 +1,5 @@
+# Policy ID, version and checksum. When a policy changes, raise its version and put its new line here (D-055).
+clinic-create-by-facility-admin 1 c70a9fbdc355eaa9240791e298884e32ab14c742d703bd521fe9337e6db20cf1
+clinic-read-by-staff 1 d89a3701b86fa9898884673d3453a8d0cb638b158f24260657cb5bdcfb72310d
+facility-manage-by-operator 1 2afd0e6751fc69aa5a81124a5d469678a7c786e19f67eb77264279d852053b82
+invitation-create-by-facility-admin 1 3b3ce2b57e569b9139a5432fec5a18be8aacddc59b9dcdad3d148f1564016bb0
